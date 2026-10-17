@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"time"
+
 	"ic-plus-backend/handlers"
 	"ic-plus-backend/middleware"
 
@@ -23,14 +25,14 @@ func RegisterRoutes(r *gin.Engine,
 ) {
 	api := r.Group("/api/v1")
 
-	// === AUTH (public) ===
+	// === AUTH (public, rate-limited) ===
 	auth := api.Group("/auth")
-	auth.POST("/register", authH.Register)
-	auth.POST("/login", authH.Login)
+	auth.POST("/register", middleware.RateLimiter(10, 5*time.Minute), authH.Register)
+	auth.POST("/login", middleware.RateLimiter(10, 1*time.Minute), authH.Login)
 	auth.POST("/logout", middleware.AuthMiddleware(), authH.Logout)
 	auth.GET("/me", middleware.AuthMiddleware(), authH.GetMe)
-	auth.POST("/forgot-password", authH.ForgotPassword)
-	auth.POST("/reset-password", authH.ResetPassword)
+	auth.POST("/forgot-password", middleware.RateLimiter(3, 5*time.Minute), authH.ForgotPassword)
+	auth.POST("/reset-password", middleware.RateLimiter(5, 5*time.Minute), authH.ResetPassword)
 
 	// === PUBLIC ===
 	api.GET("/klinik/status", klinikH.GetStatus)

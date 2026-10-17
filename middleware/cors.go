@@ -22,26 +22,25 @@ func CORSMiddleware() gin.HandlerFunc {
 
 	return cors.New(cors.Config{
 		AllowOriginFunc: func(origin string) bool {
-
-			// DEBUG LOG
-			println("CORS ORIGIN:", origin)
-
-			// Allow configured origins
+			// Allow explicitly configured origins
 			if allowedSet[origin] {
 				return true
 			}
 
-			// Allow all Vercel domains
-			if strings.Contains(origin, "vercel.app") {
+			// Allow official Indah Care Vercel production domain
+			if origin == "https://indah-care.vercel.app" {
 				return true
 			}
 
-			// Allow any ngrok tunnel
-			if strings.HasSuffix(origin, ".ngrok-free.app") ||
-				strings.HasSuffix(origin, ".ngrok.io") ||
-				strings.HasSuffix(origin, ".ngrok-free.dev") ||
-				strings.Contains(origin, "ngrok") {
-				return true
+			// In development mode only: allow localhost and verified ngrok subdomains
+			if cfg.AppEnv != "production" {
+				if strings.HasPrefix(origin, "http://localhost:") ||
+					strings.HasPrefix(origin, "http://127.0.0.1:") ||
+					strings.HasSuffix(origin, ".ngrok-free.app") ||
+					strings.HasSuffix(origin, ".ngrok.io") ||
+					strings.HasSuffix(origin, ".ngrok-free.dev") {
+					return true
+				}
 			}
 
 			return false

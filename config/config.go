@@ -57,14 +57,24 @@ func GetConfig() *Config {
 			dbURL = dbUser + ":" + dbPass + "@tcp(" + dbHost + ":" + dbPort + ")/" + dbName + "?parseTime=true&loc=Local"
 		}
 
+		appEnv := getEnv("APP_ENV", "development")
+		jwtSecret := getEnv("JWT_SECRET", "")
+		if jwtSecret == "" || jwtSecret == "default-secret-change-me" || jwtSecret == "your-super-secret-jwt-key-change-this" {
+			if appEnv == "production" {
+				log.Fatal("CRITICAL SECURITY ERROR: JWT_SECRET must be set to a secure custom secret in production!")
+			}
+			jwtSecret = "default-dev-secret-change-me"
+			log.Println("WARNING: Using default development JWT_SECRET. Do NOT use this in production.")
+		}
+
 		config = &Config{
 			AppHost: getEnv("APP_HOST", "localhost"),
 			AppPort: getEnv("APP_PORT", "8080"),
-			AppEnv:  getEnv("APP_ENV", "development"),
+			AppEnv:  appEnv,
 
 			DatabaseURL: dbURL,
 
-			JWTSecret:      getEnv("JWT_SECRET", "default-secret-change-me"),
+			JWTSecret:      jwtSecret,
 			JWTExpireHours: expireHours,
 
 			WAGatewayURL: getEnv("WA_GATEWAY_URL", "https://api.fonnte.com/send"),

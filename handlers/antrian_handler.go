@@ -79,6 +79,18 @@ func (h *AntrianHandler) GetAntrianDetail(c *gin.Context) {
 		utils.NotFound(c, "Antrian tidak ditemukan")
 		return
 	}
+
+	// IDOR protection: pasien can only view their own antrian
+	role := c.GetString("role")
+	if role == "pasien" {
+		userID := c.GetInt("user_id")
+		pasien, err := h.pasienRepo.FindByUserID(c.Request.Context(), userID)
+		if err != nil || pasien == nil || pasien.ID != antrian.PasienID {
+			utils.Forbidden(c, "Anda tidak memiliki izin untuk melihat antrian ini")
+			return
+		}
+	}
+
 	utils.SuccessResponse(c, "Berhasil", antrian)
 }
 

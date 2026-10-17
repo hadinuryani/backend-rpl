@@ -63,6 +63,9 @@ func (r *AntrianRepository) FindByPasienID(ctx context.Context, pasienID, limit,
 		a.TanggalKunjungan = models.DateOnly{Time: tgl}
 		list = append(list, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -141,6 +144,9 @@ func (r *AntrianRepository) FindByDateAndStatus(ctx context.Context, dateStr str
 		a.TanggalKunjungan = models.DateOnly{Time: tgl}
 		list = append(list, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -201,6 +207,9 @@ func (r *AntrianRepository) GetWeeklyVisitCounts(ctx context.Context, days int) 
 		if _, exists := counts[dateStr]; exists {
 			counts[dateStr] = count
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("weekly visit rows error: %w", err)
 	}
 
 	hariIndo := map[time.Weekday]string{

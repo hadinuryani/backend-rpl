@@ -55,6 +55,9 @@ func (r *NotifikasiRepository) FindByPasienID(ctx context.Context, pasienID, lim
 		}
 		list = append(list, n)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 

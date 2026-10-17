@@ -56,5 +56,8 @@ func (r *MonitorRepository) GetVisitHistory(ctx context.Context, from, to time.T
 		}
 		list = append(list, v)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }

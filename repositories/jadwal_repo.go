@@ -102,6 +102,9 @@ func (r *JadwalRepository) FindAll(ctx context.Context, limit, offset int) ([]mo
 		jk.TanggalKontrol = tgl
 		list = append(list, jk)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -133,6 +136,9 @@ func (r *JadwalRepository) FindByPasienID(ctx context.Context, pasienID, limit, 
 		jk.TanggalKontrol = tgl
 		list = append(list, jk)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -160,6 +166,9 @@ func (r *JadwalRepository) FindUpcomingForNotification(ctx context.Context, targ
 		}
 		jk.TanggalKontrol = tgl
 		list = append(list, jk)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return list, nil
 }
@@ -207,6 +216,9 @@ func (r *JadwalRepository) FindTodaySchedules(ctx context.Context, dateStr strin
 		}
 		jk.TanggalKontrol = tgl
 		list = append(list, jk)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return list, nil
 }

@@ -7,6 +7,7 @@ type RekamMedis struct {
 	ID                int       `json:"id"`
 	AntrianID         int       `json:"antrian_id"`
 	BidanID           int       `json:"bidan_id"`
+	PasienID          int       `json:"pasien_id,omitempty"`
 	KeluhanUtama      string    `json:"keluhan_utama"`
 	TekananDarah      *string   `json:"tekanan_darah"`
 	BeratBadan        *float64  `json:"berat_badan"`

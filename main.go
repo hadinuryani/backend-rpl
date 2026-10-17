@@ -66,7 +66,7 @@ func main() {
 	}
 	scheduler := services.NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, waGateway)
 
-	authService := services.NewAuthService(userRepo, pasienRepo, waGateway)
+	authService := services.NewAuthService(userRepo, pasienRepo, waGateway, db)
 
 	// 6. Initialize handlers
 	authHandler := handlers.NewAuthHandler(authService)
@@ -97,8 +97,8 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "time": time.Now().Format(time.RFC3339)})
 	})
 
-	// Test WhatsApp sending endpoint
-	r.POST("/api/v1/test-wa", func(c *gin.Context) {
+	// Test WhatsApp sending endpoint (Protected: Bidan only to prevent abuse)
+	r.POST("/api/v1/test-wa", middleware.AuthMiddleware(), middleware.RequireRole("bidan"), func(c *gin.Context) {
 		var req struct {
 			Target  string `json:"target" binding:"required"`
 			Message string `json:"message" binding:"required"`

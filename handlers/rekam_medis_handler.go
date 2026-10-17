@@ -48,6 +48,18 @@ func (h *RekamMedisHandler) GetByID(c *gin.Context) {
 	id := parseID(c, "id"); if id == 0 { return }
 	rm, err := h.repo.FindByID(c.Request.Context(), id)
 	if err != nil || rm == nil { utils.NotFound(c, "Rekam medis tidak ditemukan"); return }
+
+	// IDOR protection: pasien can only view their own medical record
+	role := c.GetString("role")
+	if role == "pasien" {
+		userID := c.GetInt("user_id")
+		pasien, err := h.pasienRepo.FindByUserID(c.Request.Context(), userID)
+		if err != nil || pasien == nil || pasien.ID != rm.PasienID {
+			utils.Forbidden(c, "Anda tidak memiliki izin untuk melihat rekam medis ini")
+			return
+		}
+	}
+
 	resep, _ := h.repo.FindResepByRekamMedisID(c.Request.Context(), id)
 	utils.SuccessResponse(c, "Berhasil", gin.H{"rekam_medis": rm, "resep": resep})
 }

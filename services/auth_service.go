@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"fmt"
 	"io"
 	"time"
@@ -18,10 +19,15 @@ type AuthService struct {
 	userRepo   repositories.UserRepo
 	pasienRepo repositories.PasienRepo
 	waGateway  WAGateway
+	db         *sql.DB
 }
 
-func NewAuthService(userRepo repositories.UserRepo, pasienRepo repositories.PasienRepo, waGateway WAGateway) *AuthService {
-	return &AuthService{userRepo: userRepo, pasienRepo: pasienRepo, waGateway: waGateway}
+func NewAuthService(userRepo repositories.UserRepo, pasienRepo repositories.PasienRepo, waGateway WAGateway, db ...*sql.DB) *AuthService {
+	var database *sql.DB
+	if len(db) > 0 {
+		database = db[0]
+	}
+	return &AuthService{userRepo: userRepo, pasienRepo: pasienRepo, waGateway: waGateway, db: database}
 }
 
 func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLahirStr, jenisKelamin, alamat, noWa, golDarah string) (*models.User, error) {
@@ -38,11 +44,6 @@ func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLa
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
 
-	user, err := s.userRepo.Create(ctx, email, string(hash), "pasien")
-	if err != nil {
-		return nil, err
-	}
-
 	tglLahir, err := time.Parse("2006-01-02", tglLahirStr)
 	if err != nil {
 		return nil, fmt.Errorf("format tanggal lahir tidak valid (gunakan YYYY-MM-DD)")
@@ -51,6 +52,37 @@ func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLa
 	var golDarahPtr *string
 	if golDarah != "" {
 		golDarahPtr = &golDarah
+	}
+
+	// Atomic registration using database transaction
+	if s.db != nil {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("gagal memulai transaksi: %w", err)
+		}
+		defer tx.Rollback()
+
+		user, err := s.userRepo.CreateTx(ctx, tx, email, string(hash), "pasien")
+		if err != nil {
+			return nil, err
+		}
+
+		_, err = s.pasienRepo.CreateByBidan(ctx, tx, nama, tglLahir, jenisKelamin, alamat, noWa, golDarahPtr, user.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("gagal menyimpan data pendaftaran: %w", err)
+		}
+
+		return user, nil
+	}
+
+	// Fallback for mock repository test environments without sql.DB
+	user, err := s.userRepo.Create(ctx, email, string(hash), "pasien")
+	if err != nil {
+		return nil, err
 	}
 
 	_, err = s.pasienRepo.Create(ctx, user.ID, nama, tglLahir, jenisKelamin, alamat, noWa, golDarahPtr)

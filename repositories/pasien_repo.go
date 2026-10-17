@@ -151,6 +151,9 @@ func (r *PasienRepository) FindAll(ctx context.Context, search string, limit, of
 		}
 		patients = append(patients, p)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("pasien rows iteration error: %w", err)
+	}
 
 	return patients, total, nil
 }

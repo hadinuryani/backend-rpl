@@ -37,6 +37,9 @@ func (r *PengaturanRepository) GetAll(ctx context.Context) (map[string]string, e
 			settings[kunci] = nilai
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("pengaturan rows error: %w", err)
+	}
 	return settings, nil
 }
 

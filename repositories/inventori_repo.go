@@ -92,9 +92,10 @@ func (r *InventoriRepository) FindAllObat(ctx context.Context, search string, st
 		whereClauses = append(whereClauses, "o.nama_obat LIKE ?")
 		countArgs = append(countArgs, "%"+search+"%")
 	}
-	if status == "Kritis" {
+	switch status {
+	case "Kritis":
 		whereClauses = append(whereClauses, "i.status_stok IN ('habis', 'hampir_habis')")
-	} else if status == "Kadaluarsa" {
+	case "Kadaluarsa":
 		whereClauses = append(whereClauses, "i.status_stok IN ('kadaluarsa', 'hampir_kadaluarsa')")
 	}
 	
@@ -135,6 +136,9 @@ func (r *InventoriRepository) FindAllObat(ctx context.Context, search string, st
 		}
 		o.BatasStokKritis = o.StokMinimum
 		list = append(list, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
 	}
 	return list, total, nil
 }
@@ -296,6 +300,9 @@ func (r *InventoriRepository) FindAllInventori(ctx context.Context, statusFilter
 		inv.TanggalKadaluarsa = tgl
 		list = append(list, inv)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -403,6 +410,9 @@ func (r *InventoriRepository) GetRiwayat(ctx context.Context, limit, offset int)
 		rows.Scan(&rs.ID, &rs.InventoriID, &rs.BidanID, &rs.JenisTransaksi, &rs.Jumlah, &rs.Keterangan, &rs.CreatedAt, &rs.NamaObat, &rs.NamaBidan)
 		list = append(list, rs)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
 	return list, total, nil
 }
 
@@ -480,6 +490,9 @@ func (r *InventoriRepository) GetCriticalMedicines(ctx context.Context) ([]model
 		inv.TanggalKadaluarsa = tgl
 		list = append(list, inv)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return list, nil
 }
 
@@ -507,6 +520,9 @@ func (r *InventoriRepository) GetStockStatusSummary(ctx context.Context) (map[st
 			return nil, err
 		}
 		summary[status] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("stock status summary rows error: %w", err)
 	}
 
 	return summary, nil

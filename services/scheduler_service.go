@@ -152,9 +152,10 @@ func (s *SchedulerService) runH1NotificationJob() {
 		tanggalStr := formatIndonesianDate(jk.TanggalKontrol)
 		sapaan := "Ibu/Bapak"
 		jkLower := strings.ToLower(jk.JenisKelaminPasien)
-		if jkLower == "laki-laki" || jkLower == "l" {
+		switch jkLower {
+		case "laki-laki", "l":
 			sapaan = "Bapak"
-		} else if jkLower == "perempuan" || jkLower == "p" {
+		case "perempuan", "p":
 			sapaan = "Ibu"
 		}
 

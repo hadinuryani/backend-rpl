@@ -1,1 +1,21 @@
+# Environment variables
 .env
+*.env.local
+
+# Compiled binaries and executables
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+/bin/
+/dist/
+*.out
+ic-plus-backend.exe
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

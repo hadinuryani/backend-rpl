@@ -104,14 +104,14 @@ func (r *RekamMedisRepository) FindByID(ctx context.Context, id int) (*models.Re
 	rm := &models.RekamMedis{}
 	var tgl []byte
 	err := r.db.QueryRowContext(ctx,
-		`SELECT rm.id, rm.antrian_id, rm.bidan_id, rm.keluhan_utama, rm.tekanan_darah, rm.berat_badan, rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.catatan_tambahan, rm.created_at,
+		`SELECT rm.id, rm.antrian_id, rm.bidan_id, p.id, rm.keluhan_utama, rm.tekanan_darah, rm.berat_badan, rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.catatan_tambahan, rm.created_at,
 		        p.nama_lengkap, a.tanggal_kunjungan, b.nama_lengkap
 		 FROM rekam_medis rm
 		 JOIN antrian a ON a.id = rm.antrian_id
 		 JOIN pasien p ON p.id = a.pasien_id
 		 JOIN bidan b ON b.id = rm.bidan_id
 		 WHERE rm.id = ?`, id,
-	).Scan(&rm.ID, &rm.AntrianID, &rm.BidanID, &rm.KeluhanUtama, &rm.TekananDarah, &rm.BeratBadan, &rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.CatatanTambahan, &rm.CreatedAt, &rm.NamaPasien, &tgl, &rm.NamaBidan)
+	).Scan(&rm.ID, &rm.AntrianID, &rm.BidanID, &rm.PasienID, &rm.KeluhanUtama, &rm.TekananDarah, &rm.BeratBadan, &rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.CatatanTambahan, &rm.CreatedAt, &rm.NamaPasien, &tgl, &rm.NamaBidan)
 	
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -136,7 +136,7 @@ func (r *RekamMedisRepository) FindByPasienID(ctx context.Context, pasienID, lim
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT rm.id, rm.antrian_id, rm.bidan_id, rm.keluhan_utama, rm.tekanan_darah, rm.berat_badan, rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.catatan_tambahan, rm.created_at,
+		`SELECT rm.id, rm.antrian_id, rm.bidan_id, p.id, rm.keluhan_utama, rm.tekanan_darah, rm.berat_badan, rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.catatan_tambahan, rm.created_at,
 		        p.nama_lengkap, CAST(a.tanggal_kunjungan AS CHAR), b.nama_lengkap
 		 FROM rekam_medis rm
 		 JOIN antrian a ON a.id = rm.antrian_id
@@ -153,11 +153,14 @@ func (r *RekamMedisRepository) FindByPasienID(ctx context.Context, pasienID, lim
 	var list []models.RekamMedis
 	for rows.Next() {
 		rm := models.RekamMedis{}
-		err := rows.Scan(&rm.ID, &rm.AntrianID, &rm.BidanID, &rm.KeluhanUtama, &rm.TekananDarah, &rm.BeratBadan, &rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.CatatanTambahan, &rm.CreatedAt, &rm.NamaPasien, &rm.TanggalKunjungan, &rm.NamaBidan)
+		err := rows.Scan(&rm.ID, &rm.AntrianID, &rm.BidanID, &rm.PasienID, &rm.KeluhanUtama, &rm.TekananDarah, &rm.BeratBadan, &rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.CatatanTambahan, &rm.CreatedAt, &rm.NamaPasien, &rm.TanggalKunjungan, &rm.NamaBidan)
 		if err != nil {
 			return nil, 0, err
 		}
 		list = append(list, rm)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
 	}
 	return list, total, nil
 }
@@ -199,6 +202,9 @@ func (r *RekamMedisRepository) FindResepByRekamMedisID(ctx context.Context, rmID
 			return nil, err
 		}
 		resep.Details = append(resep.Details, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return resep, nil
 }

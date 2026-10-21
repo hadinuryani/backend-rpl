@@ -488,6 +488,26 @@ func (r *InventoriRepository) GetCriticalMedicines(ctx context.Context) ([]model
 			return nil, err
 		}
 		inv.TanggalKadaluarsa = tgl
+
+		// Re-validate true status against actual current time to prevent false alarms
+		if tgl != nil {
+			now := time.Now()
+			if tgl.Before(now) {
+				inv.StatusStok = "kadaluarsa"
+			} else if !tgl.After(now.AddDate(0, 0, 90)) {
+				inv.StatusStok = "hampir_kadaluarsa"
+			} else {
+				if inv.JumlahStok == 0 {
+					inv.StatusStok = "habis"
+				} else if inv.JumlahStok <= inv.StokMinimum {
+					inv.StatusStok = "hampir_habis"
+				} else {
+					// Drug is valid and stock is healthy, skip from critical notification list
+					continue
+				}
+			}
+		}
+
 		list = append(list, inv)
 	}
 	if err := rows.Err(); err != nil {

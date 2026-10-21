@@ -27,6 +27,7 @@ type PasienRepo interface {
 	FindByID(ctx context.Context, id int) (*models.Pasien, error)
 	FindByNoWa(ctx context.Context, noWa string) (*models.Pasien, error)
 	Update(ctx context.Context, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah *string) error
+	UpdateDetail(ctx context.Context, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah, nik, kategori, alergi *string) error
 	FindAll(ctx context.Context, search string, limit, offset int) ([]models.Pasien, int, error)
 	UpdateIsHamil(ctx context.Context, id int, isHamil bool) error
 	UpdateIsHamilTx(ctx context.Context, tx *sql.Tx, id int, isHamil bool) error
@@ -35,12 +36,14 @@ type PasienRepo interface {
 // AntrianRepo defines the contract for queue data access.
 type AntrianRepo interface {
 	CountToday(ctx context.Context, dateStr string) (int, error)
-	Create(ctx context.Context, pasienID int, tanggal time.Time, noAntrian, keluhan string) (*models.Antrian, error)
+	Create(ctx context.Context, pasienID int, tanggal time.Time, noAntrian, keluhan string, isCito bool, prioritasAlasan *string) (*models.Antrian, error)
 	FindByPasienID(ctx context.Context, pasienID, limit, offset int) ([]models.Antrian, int, error)
 	FindByID(ctx context.Context, id int) (*models.Antrian, error)
 	FindByDateAndStatus(ctx context.Context, dateStr string, status string, limit, offset int) ([]models.Antrian, int, error)
 	UpdateStatus(ctx context.Context, id int, status string) error
 	UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, status string) error
+	Panggil(ctx context.Context, id int, ruang string) (*models.Antrian, error)
+	GetDisplayData(ctx context.Context, dateStr string) (currentCalled *models.Antrian, upcoming []models.Antrian, total, waiting, done int, err error)
 	GetDashboardStats(ctx context.Context, dateStr string) (total, waiting, done int, err error)
 	GetWeeklyVisitCounts(ctx context.Context, days int) ([]models.WeeklyVisit, error)
 }
@@ -52,10 +55,26 @@ type RekamMedisRepo interface {
 		Dosis, AturanPakai string
 		Catatan            *string
 	}) (int, int, error)
+	CreateWithParamsTx(ctx context.Context, tx *sql.Tx, params CreateRekamMedisParams) (int, int, error)
 	FindByID(ctx context.Context, id int) (*models.RekamMedis, error)
 	FindByPasienID(ctx context.Context, pasienID, limit, offset int) ([]models.RekamMedis, int, error)
 	Update(ctx context.Context, id int, keluhanUtama string, tekananDarah *string, beratBadan, tinggiFundus *float64, kondisiJanin, catatan *string) error
 	FindResepByRekamMedisID(ctx context.Context, rmID int) (*models.Resep, error)
+}
+
+// SuratMedisRepo defines the contract for clinic medical letters
+type SuratMedisRepo interface {
+	Create(ctx context.Context, s *models.SuratMedis) (int, error)
+	FindByID(ctx context.Context, id int) (*models.SuratMedis, error)
+	FindByPasienID(ctx context.Context, pasienID int) ([]models.SuratMedis, error)
+	FindAll(ctx context.Context, jenis string, search string, limit, offset int) ([]models.SuratMedis, int, error)
+	Delete(ctx context.Context, id int) error
+	GenerateNomorSurat(ctx context.Context, jenis string) (string, error)
+}
+
+// LaporanRepo defines the contract for clinic reporting
+type LaporanRepo interface {
+	GetLaporanKunjungan(ctx context.Context, startDate, endDate string) (*models.LaporanKunjungan, error)
 }
 
 // JadwalRepo defines the contract for control schedule data access.

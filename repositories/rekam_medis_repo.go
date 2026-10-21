@@ -9,6 +9,38 @@ import (
 	"ic-plus-backend/models"
 )
 
+type CreateRekamMedisParams struct {
+	AntrianID         int
+	BidanID           int
+	KategoriKunjungan string
+	KeluhanUtama      string
+	HPHT              *string
+	HPL               *string
+	UsiaKehamilan     *string
+	GPA               *string
+	TekananDarah      *string
+	BeratBadan        *float64
+	TinggiBadan       *float64
+	LingkarKepala     *float64
+	SuhuTubuh         *float64
+	TinggiFundusUteri *float64
+	KondisiJanin      *string
+	DJJ               *int
+	LILA              *float64
+	PosisiJanin       *string
+	MetodeKB          *string
+	TanggalKembaliKB  *string
+	NamaAnak          *string
+	TanggalLahirAnak  *string
+	JenisVaksin       *string
+	CatatanTambahan   *string
+	Details           []struct {
+		ObatID, Jumlah     int
+		Dosis, AturanPakai string
+		Catatan            *string
+	}
+}
+
 type RekamMedisRepository struct {
 	db *sql.DB
 }
@@ -19,13 +51,46 @@ func NewRekamMedisRepository(db *sql.DB) *RekamMedisRepository {
 
 // CreateWithResepTx creates rekam medis + resep + detail_resep in a transaction.
 // Also deducts medicine stock from inventori for each prescribed item.
-// Returns the created rekam medis ID and resep ID.
 func (r *RekamMedisRepository) CreateWithResepTx(ctx context.Context, tx *sql.Tx, bidanID, antrianID int, keluhanUtama string, tekananDarah *string, beratBadan, tinggiFundus *float64, kondisiJanin, catatan *string, details []struct{ ObatID, Jumlah int; Dosis, AturanPakai string; Catatan *string }) (int, int, error) {
-	// 1. Insert rekam_medis
+	params := CreateRekamMedisParams{
+		AntrianID:         antrianID,
+		BidanID:           bidanID,
+		KategoriKunjungan: "umum",
+		KeluhanUtama:      keluhanUtama,
+		TekananDarah:      tekananDarah,
+		BeratBadan:        beratBadan,
+		TinggiFundusUteri: tinggiFundus,
+		KondisiJanin:      kondisiJanin,
+		CatatanTambahan:   catatan,
+		Details:           details,
+	}
+	return r.CreateWithParamsTx(ctx, tx, params)
+}
+
+// CreateWithParamsTx creates full clinical record with ANC, KB, and Imunisasi details
+func (r *RekamMedisRepository) CreateWithParamsTx(ctx context.Context, tx *sql.Tx, p CreateRekamMedisParams) (int, int, error) {
+	kat := p.KategoriKunjungan
+	if kat == "" {
+		kat = "umum"
+	}
+
 	result, err := tx.ExecContext(ctx,
-		`INSERT INTO rekam_medis (antrian_id, bidan_id, keluhan_utama, tekanan_darah, berat_badan, tinggi_fundus_uteri, kondisi_janin, catatan_tambahan)
-		 VALUES (?,?,?,?,?,?,?,?)`,
-		antrianID, bidanID, keluhanUtama, tekananDarah, beratBadan, tinggiFundus, kondisiJanin, catatan,
+		`INSERT INTO rekam_medis (
+			antrian_id, kategori_kunjungan, bidan_id, keluhan_utama,
+			hpht, hpl, usia_kehamilan, gpa,
+			tekanan_darah, berat_badan, tinggi_badan, lingkar_kepala, suhu_tubuh,
+			tinggi_fundus_uteri, kondisi_janin, djj, lila, posisi_janin,
+			metode_kb, tanggal_kembali_kb,
+			nama_anak, tanggal_lahir_anak, jenis_vaksin,
+			catatan_tambahan
+		 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.AntrianID, kat, p.BidanID, p.KeluhanUtama,
+		p.HPHT, p.HPL, p.UsiaKehamilan, p.GPA,
+		p.TekananDarah, p.BeratBadan, p.TinggiBadan, p.LingkarKepala, p.SuhuTubuh,
+		p.TinggiFundusUteri, p.KondisiJanin, p.DJJ, p.LILA, p.PosisiJanin,
+		p.MetodeKB, p.TanggalKembaliKB,
+		p.NamaAnak, p.TanggalLahirAnak, p.JenisVaksin,
+		p.CatatanTambahan,
 	)
 	if err != nil {
 		return 0, 0, fmt.Errorf("insert rekam_medis: %w", err)
@@ -48,7 +113,7 @@ func (r *RekamMedisRepository) CreateWithResepTx(ctx context.Context, tx *sql.Tx
 	}
 
 	// 3. Insert detail_resep + deduct stock
-	for _, d := range details {
+	for _, d := range p.Details {
 		jumlah := d.Jumlah
 		if jumlah < 1 {
 			jumlah = 1
@@ -69,7 +134,6 @@ func (r *RekamMedisRepository) CreateWithResepTx(ctx context.Context, tx *sql.Tx
 			`SELECT id, jumlah_stok FROM inventori WHERE obat_id = ? FOR UPDATE`, d.ObatID,
 		).Scan(&inventoriID, &currentStok)
 		if err != nil {
-			// No inventory record for this obat — skip deduction
 			continue
 		}
 		if currentStok < jumlah {
@@ -84,11 +148,11 @@ func (r *RekamMedisRepository) CreateWithResepTx(ctx context.Context, tx *sql.Tx
 		}
 
 		// 5. Log stock history
-		keterangan := fmt.Sprintf("Resep pasien (antrian #%d)", antrianID)
+		keterangan := fmt.Sprintf("Resep pasien (antrian #%d)", p.AntrianID)
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO riwayat_stok (inventori_id, bidan_id, jenis_transaksi, jumlah, keterangan)
 			 VALUES (?,?,'keluar',?,?)`,
-			inventoriID, bidanID, jumlah, keterangan)
+			inventoriID, p.BidanID, jumlah, keterangan)
 		if err != nil {
 			return 0, 0, fmt.Errorf("insert riwayat_stok: %w", err)
 		}
@@ -100,28 +164,81 @@ func (r *RekamMedisRepository) CreateWithResepTx(ctx context.Context, tx *sql.Tx
 	return int(rmID), int(resepID), nil
 }
 
-func (r *RekamMedisRepository) FindByID(ctx context.Context, id int) (*models.RekamMedis, error) {
+func (r *RekamMedisRepository) scanRekamMedis(scanner interface {
+	Scan(dest ...interface{}) error
+}) (*models.RekamMedis, error) {
 	rm := &models.RekamMedis{}
-	var tgl []byte
-	err := r.db.QueryRowContext(ctx,
-		`SELECT rm.id, rm.antrian_id, rm.bidan_id, p.id, rm.keluhan_utama, rm.tekanan_darah, rm.berat_badan, rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.catatan_tambahan, rm.created_at,
-		        p.nama_lengkap, a.tanggal_kunjungan, b.nama_lengkap
+	var tglKunjungan, hphtBytes, hplBytes, tglKembaliKBBytes, tglLahirAnakBytes []byte
+
+	err := scanner.Scan(
+		&rm.ID, &rm.AntrianID, &rm.KategoriKunjungan, &rm.BidanID, &rm.PasienID,
+		&rm.KeluhanUtama, &hphtBytes, &hplBytes, &rm.UsiaKehamilan, &rm.GPA,
+		&rm.TekananDarah, &rm.BeratBadan, &rm.TinggiBadan, &rm.LingkarKepala, &rm.SuhuTubuh,
+		&rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.DJJ, &rm.LILA, &rm.PosisiJanin,
+		&rm.MetodeKB, &tglKembaliKBBytes,
+		&rm.NamaAnak, &tglLahirAnakBytes, &rm.JenisVaksin,
+		&rm.CatatanTambahan, &rm.CreatedAt,
+		&rm.NamaPasien, &tglKunjungan, &rm.NamaBidan,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(hphtBytes) > 0 {
+		str := string(hphtBytes)
+		rm.HPHT = &str
+	}
+	if len(hplBytes) > 0 {
+		str := string(hplBytes)
+		rm.HPL = &str
+	}
+	if len(tglKembaliKBBytes) > 0 {
+		str := string(tglKembaliKBBytes)
+		rm.TanggalKembaliKB = &str
+	}
+	if len(tglLahirAnakBytes) > 0 {
+		str := string(tglLahirAnakBytes)
+		rm.TanggalLahirAnak = &str
+	}
+	if len(tglKunjungan) > 0 {
+		parsed, err := time.Parse("2006-01-02", string(tglKunjungan))
+		if err == nil {
+			rm.TanggalKunjungan = parsed.Format("2006-01-02")
+		} else {
+			rm.TanggalKunjungan = string(tglKunjungan)
+		}
+	}
+
+	return rm, nil
+}
+
+const selectRekamMedisCols = `
+	rm.id, rm.antrian_id, COALESCE(rm.kategori_kunjungan, 'umum'), rm.bidan_id, p.id,
+	rm.keluhan_utama, rm.hpht, rm.hpl, rm.usia_kehamilan, rm.gpa,
+	rm.tekanan_darah, rm.berat_badan, rm.tinggi_badan, rm.lingkar_kepala, rm.suhu_tubuh,
+	rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.djj, rm.lila, rm.posisi_janin,
+	rm.metode_kb, rm.tanggal_kembali_kb,
+	rm.nama_anak, rm.tanggal_lahir_anak, rm.jenis_vaksin,
+	rm.catatan_tambahan, rm.created_at,
+	p.nama_lengkap, a.tanggal_kunjungan, b.nama_lengkap
+`
+
+func (r *RekamMedisRepository) FindByID(ctx context.Context, id int) (*models.RekamMedis, error) {
+	row := r.db.QueryRowContext(ctx,
+		`SELECT `+selectRekamMedisCols+`
 		 FROM rekam_medis rm
 		 JOIN antrian a ON a.id = rm.antrian_id
 		 JOIN pasien p ON p.id = a.pasien_id
 		 JOIN bidan b ON b.id = rm.bidan_id
 		 WHERE rm.id = ?`, id,
-	).Scan(&rm.ID, &rm.AntrianID, &rm.BidanID, &rm.PasienID, &rm.KeluhanUtama, &rm.TekananDarah, &rm.BeratBadan, &rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.CatatanTambahan, &rm.CreatedAt, &rm.NamaPasien, &tgl, &rm.NamaBidan)
-	
+	)
+
+	rm, err := r.scanRekamMedis(row)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("find rekam_medis: %w", err)
-	}
-	if len(tgl) > 0 {
-		parsed, _ := time.Parse("2006-01-02", string(tgl))
-		rm.TanggalKunjungan = parsed.Format("2006-01-02")
 	}
 	return rm, nil
 }
@@ -136,8 +253,7 @@ func (r *RekamMedisRepository) FindByPasienID(ctx context.Context, pasienID, lim
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT rm.id, rm.antrian_id, rm.bidan_id, p.id, rm.keluhan_utama, rm.tekanan_darah, rm.berat_badan, rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.catatan_tambahan, rm.created_at,
-		        p.nama_lengkap, CAST(a.tanggal_kunjungan AS CHAR), b.nama_lengkap
+		`SELECT `+selectRekamMedisCols+`
 		 FROM rekam_medis rm
 		 JOIN antrian a ON a.id = rm.antrian_id
 		 JOIN pasien p ON p.id = a.pasien_id
@@ -152,12 +268,11 @@ func (r *RekamMedisRepository) FindByPasienID(ctx context.Context, pasienID, lim
 
 	var list []models.RekamMedis
 	for rows.Next() {
-		rm := models.RekamMedis{}
-		err := rows.Scan(&rm.ID, &rm.AntrianID, &rm.BidanID, &rm.PasienID, &rm.KeluhanUtama, &rm.TekananDarah, &rm.BeratBadan, &rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.CatatanTambahan, &rm.CreatedAt, &rm.NamaPasien, &rm.TanggalKunjungan, &rm.NamaBidan)
+		rm, err := r.scanRekamMedis(rows)
 		if err != nil {
 			return nil, 0, err
 		}
-		list = append(list, rm)
+		list = append(list, *rm)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err

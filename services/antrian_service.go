@@ -20,9 +20,9 @@ func NewAntrianService(antrianRepo repositories.AntrianRepo, klinikRepo reposito
 }
 
 // CreateAntrian registers a new visit. Auto-generates queue number, checks clinic status.
-func (s *AntrianService) CreateAntrian(ctx context.Context, pasienID int, tanggalStr, keluhan string) (*models.Antrian, error) {
+func (s *AntrianService) CreateAntrian(ctx context.Context, pasienID int, tanggalStr, keluhan string, isCito bool, prioritasAlasan string) (*models.Antrian, error) {
 	klinikStatus := s.klinikRepo.GetStatusString(ctx)
-	if klinikStatus != "buka" {
+	if klinikStatus != "buka" && !isCito {
 		return nil, fmt.Errorf("klinik sedang tutup, pendaftaran tidak tersedia")
 	}
 
@@ -31,11 +31,20 @@ func (s *AntrianService) CreateAntrian(ctx context.Context, pasienID int, tangga
 		return nil, fmt.Errorf("format tanggal tidak valid (gunakan YYYY-MM-DD)")
 	}
 
+	today := time.Now().Truncate(24 * time.Hour)
+	if tanggal.Before(today) {
+		return nil, fmt.Errorf("tanggal kunjungan tidak boleh di masa lampau")
+	}
+
 	count, err := s.antrianRepo.CountToday(ctx, tanggalStr)
 	if err != nil {
 		return nil, err
 	}
 
-	noAntrian := utils.GenerateNoAntrian(count, tanggal.Weekday())
-	return s.antrianRepo.Create(ctx, pasienID, tanggal, noAntrian, keluhan)
+	noAntrian := utils.GenerateNoAntrian(count, tanggal.Weekday(), isCito)
+	var alasanPtr *string
+	if prioritasAlasan != "" {
+		alasanPtr = &prioritasAlasan
+	}
+	return s.antrianRepo.Create(ctx, pasienID, tanggal, noAntrian, keluhan, isCito, alasanPtr)
 }

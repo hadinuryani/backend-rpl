@@ -6,7 +6,10 @@ import (
 )
 
 // iki gae generate nomer antrian
-func GenerateNoAntrian(count int, weekday time.Weekday) string {
+func GenerateNoAntrian(count int, weekday time.Weekday, isCito bool) string {
+	if isCito {
+		return fmt.Sprintf("CITO-%02d", count+1)
+	}
 	prefix := "A"
 	switch weekday {
 	case time.Sunday:

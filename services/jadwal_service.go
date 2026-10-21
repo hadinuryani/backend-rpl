@@ -22,6 +22,10 @@ func (s *JadwalService) Create(ctx context.Context, pasienID, bidanID int, tangg
 	if err != nil {
 		return nil, fmt.Errorf("format tanggal tidak valid (gunakan YYYY-MM-DD)")
 	}
+	today := time.Now().Truncate(24 * time.Hour)
+	if tanggal.Before(today) {
+		return nil, fmt.Errorf("tanggal kontrol tidak boleh di masa lampau")
+	}
 	var catatanPtr *string
 	if catatan != "" {
 		catatanPtr = &catatan
@@ -33,6 +37,10 @@ func (s *JadwalService) Update(ctx context.Context, id int, tanggalStr, catatan 
 	tanggal, err := time.Parse("2006-01-02", tanggalStr)
 	if err != nil {
 		return fmt.Errorf("format tanggal tidak valid")
+	}
+	today := time.Now().Truncate(24 * time.Hour)
+	if tanggal.Before(today) {
+		return fmt.Errorf("tanggal kontrol tidak boleh di masa lampau")
 	}
 	var catatanPtr *string
 	if catatan != "" {

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"database/sql"
+	"fmt"
 	"time"
 
 	"ic-plus-backend/dto"
@@ -13,15 +14,23 @@ import (
 )
 
 type BidanHandler struct {
-	pasienRepo repositories.PasienRepo
-	userRepo   repositories.UserRepo
-	bidanRepo  repositories.BidanRepo
-	db         *sql.DB
-	validate   *validator.Validate
+	pasienRepo     repositories.PasienRepo
+	userRepo       repositories.UserRepo
+	bidanRepo      repositories.BidanRepo
+	pengaturanRepo repositories.PengaturanRepo
+	db             *sql.DB
+	validate       *validator.Validate
 }
 
-func NewBidanHandler(pasienRepo repositories.PasienRepo, userRepo repositories.UserRepo, bidanRepo repositories.BidanRepo, db *sql.DB) *BidanHandler {
-	return &BidanHandler{pasienRepo: pasienRepo, userRepo: userRepo, bidanRepo: bidanRepo, db: db, validate: validator.New()}
+func NewBidanHandler(pasienRepo repositories.PasienRepo, userRepo repositories.UserRepo, bidanRepo repositories.BidanRepo, pengaturanRepo repositories.PengaturanRepo, db *sql.DB) *BidanHandler {
+	return &BidanHandler{
+		pasienRepo:     pasienRepo,
+		userRepo:       userRepo,
+		bidanRepo:      bidanRepo,
+		pengaturanRepo: pengaturanRepo,
+		db:             db,
+		validate:       validator.New(),
+	}
 }
 
 func (h *BidanHandler) GetAllPasien(c *gin.Context) {
@@ -90,9 +99,24 @@ func (h *BidanHandler) CreatePasien(c *gin.Context) {
 		return
 	}
 
+	if req.NIK != "" || req.KategoriPasien != "" {
+		var nikVal *string
+		if req.NIK != "" { nikVal = &req.NIK }
+		var katVal *string
+		if req.KategoriPasien != "" { katVal = &req.KategoriPasien }
+		var alergiVal *string
+		if req.RiwayatAlergi != "" { alergiVal = &req.RiwayatAlergi }
+		_ = h.pasienRepo.UpdateDetail(c.Request.Context(), pasien.ID, pasien.NamaLengkap, pasien.TanggalLahir, pasien.JenisKelamin, req.Alamat, req.NoWa, golDarah, nikVal, katVal, alergiVal)
+	}
+
 	if err := tx.Commit(); err != nil {
 		utils.InternalError(c, "Gagal menyimpan")
 		return
+	}
+
+	updatedPasien, _ := h.pasienRepo.FindByID(c.Request.Context(), pasien.ID)
+	if updatedPasien != nil {
+		pasien = updatedPasien
 	}
 
 	utils.CreatedResponse(c, "Pasien berhasil ditambahkan", pasien)
@@ -131,10 +155,95 @@ func (h *BidanHandler) UpdatePasien(c *gin.Context) {
 	golDarah := pasien.GolonganDarah
 	if req.GolonganDarah != "" { golDarah = &req.GolonganDarah }
 
-	err = h.pasienRepo.Update(c.Request.Context(), id, nama, tglLahir, jk, alamat, noWa, golDarah)
+	var nikVal *string
+	if req.NIK != "" {
+		nikVal = &req.NIK
+	} else {
+		nikVal = pasien.NIK
+	}
+
+	var katVal *string
+	if req.KategoriPasien != "" {
+		katVal = &req.KategoriPasien
+	}
+
+	var alergiVal *string
+	if req.RiwayatAlergi != "" {
+		alergiVal = &req.RiwayatAlergi
+	} else {
+		alergiVal = pasien.RiwayatAlergi
+	}
+
+	err = h.pasienRepo.UpdateDetail(c.Request.Context(), id, nama, tglLahir, jk, alamat, noWa, golDarah, nikVal, katVal, alergiVal)
 	if err != nil {
-		utils.InternalError(c, "Gagal memperbarui pasien")
+		utils.InternalError(c, "Gagal memperbarui pasien: "+err.Error())
 		return
 	}
 	utils.SuccessResponse(c, "Pasien berhasil diperbarui", nil)
+}
+
+// GetKartuDigitalByPasienID returns digital patient ID card info for a specific patient (bidan).
+func (h *BidanHandler) GetKartuDigitalByPasienID(c *gin.Context) {
+	id := parseID(c, "id")
+	if id == 0 { return }
+
+	pasien, err := h.pasienRepo.FindByID(c.Request.Context(), id)
+	if err != nil || pasien == nil {
+		utils.NotFound(c, "Pasien tidak ditemukan")
+		return
+	}
+
+	namaKlinik := "Klinik Indah Care Plus"
+	alamatKlinik := "Jl. Indah Care No. 45, Jakarta"
+	if h.pengaturanRepo != nil {
+		if val, err := h.pengaturanRepo.GetByKey(c.Request.Context(), "nama_klinik"); err == nil && val != "" {
+			namaKlinik = val
+		}
+		if val, err := h.pengaturanRepo.GetByKey(c.Request.Context(), "alamat_klinik"); err == nil && val != "" {
+			alamatKlinik = val
+		}
+	}
+
+	noRM := fmt.Sprintf("RM-%05d", pasien.ID)
+	if pasien.NoRM != nil && *pasien.NoRM != "" {
+		noRM = *pasien.NoRM
+	}
+	nik := ""
+	if pasien.NIK != nil {
+		nik = *pasien.NIK
+	}
+	alamat := ""
+	if pasien.Alamat != nil {
+		alamat = *pasien.Alamat
+	}
+	golDarah := "-"
+	if pasien.GolonganDarah != nil && *pasien.GolonganDarah != "" {
+		golDarah = *pasien.GolonganDarah
+	}
+	riwayatAlergi := "Tidak ada alergi yang dilaporkan"
+	if pasien.RiwayatAlergi != nil && *pasien.RiwayatAlergi != "" {
+		riwayatAlergi = *pasien.RiwayatAlergi
+	}
+
+	resp := dto.KartuDigitalResponse{
+		ID:             pasien.ID,
+		NoRM:           noRM,
+		NamaLengkap:    pasien.NamaLengkap,
+		NIK:            nik,
+		TanggalLahir:   pasien.TanggalLahir.Format("2006-01-02"),
+		Umur:           pasien.Umur,
+		JenisKelamin:   pasien.JenisKelamin,
+		GolonganDarah:  golDarah,
+		RiwayatAlergi:  riwayatAlergi,
+		Alamat:         alamat,
+		NoWa:           pasien.NoWa,
+		KategoriPasien: pasien.KategoriPasien,
+		TanggalDaftar:  pasien.CreatedAt.Format("2006-01-02"),
+		NamaKlinik:     namaKlinik,
+		AlamatKlinik:   alamatKlinik,
+		BarcodeData:    noRM,
+		QRCodeData:     fmt.Sprintf("INDAHCARE:%s:%s", noRM, pasien.NamaLengkap),
+	}
+
+	utils.SuccessResponse(c, "Berhasil", resp)
 }

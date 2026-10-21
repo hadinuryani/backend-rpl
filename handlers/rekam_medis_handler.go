@@ -39,9 +39,13 @@ func (h *RekamMedisHandler) Create(c *gin.Context) {
 	if err := c.ShouldBindJSON(&req); err != nil { utils.BadRequest(c, "Data tidak valid"); return }
 	if err := h.validate.Struct(req); err != nil { utils.ValidationErrorResponse(c, "Validasi gagal", err.Error()); return }
 
-	rmID, resepID, err := h.service.CreateWithResep(c.Request.Context(), bidanID, req)
+	rmID, resepID, tagihanID, err := h.service.CreateWithResep(c.Request.Context(), bidanID, req)
 	if err != nil { utils.InternalError(c, "Gagal: "+err.Error()); return }
-	utils.CreatedResponse(c, "Rekam medis disimpan, antrian selesai", gin.H{"rekam_medis_id": rmID, "resep_id": resepID})
+	utils.CreatedResponse(c, "Rekam medis disimpan, antrian selesai", gin.H{
+		"rekam_medis_id": rmID,
+		"resep_id":       resepID,
+		"tagihan_id":     tagihanID,
+	})
 }
 
 func (h *RekamMedisHandler) GetByID(c *gin.Context) {
@@ -132,3 +136,38 @@ func (h *RekamMedisHandler) GetRekamMedisByPasienID(c *gin.Context) {
 
 	utils.PaginatedResponse(c, "Berhasil", enriched, utils.BuildMeta(total, p))
 }
+
+// GetMyBukuKIA returns digital Buku KIA for the authenticated patient.
+func (h *RekamMedisHandler) GetMyBukuKIA(c *gin.Context) {
+	userID := c.GetInt("user_id")
+	pasien, err := h.pasienRepo.FindByUserID(c.Request.Context(), userID)
+	if err != nil || pasien == nil {
+		utils.NotFound(c, "Profil pasien tidak ditemukan")
+		return
+	}
+
+	kia, err := h.service.GetBukuKIAPasien(c.Request.Context(), pasien.ID)
+	if err != nil {
+		utils.InternalError(c, "Gagal memuat Buku KIA: "+err.Error())
+		return
+	}
+
+	utils.SuccessResponse(c, "Berhasil memuat Buku KIA", kia)
+}
+
+// GetBukuKIAByPasienID returns digital Buku KIA for a specific patient (for bidan).
+func (h *RekamMedisHandler) GetBukuKIAByPasienID(c *gin.Context) {
+	pasienID := parseID(c, "id")
+	if pasienID == 0 {
+		return
+	}
+
+	kia, err := h.service.GetBukuKIAPasien(c.Request.Context(), pasienID)
+	if err != nil {
+		utils.InternalError(c, "Gagal memuat Buku KIA: "+err.Error())
+		return
+	}
+
+	utils.SuccessResponse(c, "Berhasil memuat Buku KIA", kia)
+}
+

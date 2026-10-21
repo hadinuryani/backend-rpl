@@ -22,6 +22,9 @@ func RegisterRoutes(r *gin.Engine,
 	invH *handlers.InventoriHandler,
 	dashH *handlers.DashboardHandler,
 	monitorH *handlers.MonitorHandler,
+	billingH *handlers.BillingHandler,
+	suratH *handlers.SuratMedisHandler,
+	laporanH *handlers.LaporanHandler,
 ) {
 	api := r.Group("/api/v1")
 
@@ -36,20 +39,28 @@ func RegisterRoutes(r *gin.Engine,
 
 	// === PUBLIC ===
 	api.GET("/klinik/status", klinikH.GetStatus)
+	api.GET("/layanan/tarif", billingH.GetTarifLayanan)
+	api.GET("/public/antrian/display", antrianH.GetDisplayAntrian)
 
 	// === PASIEN routes ===
 	pasien := api.Group("/pasien")
 	pasien.Use(middleware.AuthMiddleware(), middleware.RequireRole("pasien"))
 	pasien.GET("/profile", pasienH.GetProfile)
 	pasien.PUT("/profile", pasienH.UpdateProfile)
+	pasien.GET("/kartu-digital", pasienH.GetKartuDigital)
 	pasien.POST("/antrian", antrianH.CreateAntrian)
 	pasien.GET("/antrian", antrianH.GetMyAntrian)
 	pasien.GET("/antrian/:id", antrianH.GetAntrianDetail)
 	pasien.GET("/rekam-medis", rmH.GetMyRekamMedis)
 	pasien.GET("/rekam-medis/:id", rmH.GetByID)
+	pasien.GET("/buku-kia", rmH.GetMyBukuKIA)
+	pasien.GET("/surat-medis", suratH.GetMySurat)
+	pasien.GET("/surat-medis/:id", suratH.GetByID)
 	pasien.GET("/notifikasi", notifH.GetMyNotifikasi)
 	pasien.PUT("/notifikasi/:id/read", notifH.MarkAsRead)
 	pasien.GET("/jadwal-kontrol", jadwalH.GetMyJadwal)
+	pasien.GET("/tagihan", billingH.GetMyTagihan)
+	pasien.GET("/tagihan/:id", billingH.GetMyTagihanByID)
 
 	// === BIDAN routes ===
 	bidan := api.Group("/bidan")
@@ -67,6 +78,8 @@ func RegisterRoutes(r *gin.Engine,
 	// Antrian
 	bidan.GET("/antrian", antrianH.GetTodayAntrian)
 	bidan.GET("/antrian/:id", antrianH.GetAntrianDetail)
+	bidan.POST("/antrian/walk-in", antrianH.CreateWalkInAntrian)
+	bidan.POST("/antrian/:id/panggil", antrianH.PanggilAntrian)
 	bidan.PUT("/antrian/:id/batal", antrianH.CancelAntrian)
 
 	// Rekam Medis
@@ -93,7 +106,19 @@ func RegisterRoutes(r *gin.Engine,
 	bidan.GET("/pasien/:id", bidanH.GetPasienByID)
 	bidan.POST("/pasien", bidanH.CreatePasien)
 	bidan.PUT("/pasien/:id", bidanH.UpdatePasien)
+	bidan.GET("/pasien/:id/kartu-digital", bidanH.GetKartuDigitalByPasienID)
 	bidan.GET("/pasien/:id/rekam-medis", rmH.GetRekamMedisByPasienID)
+	bidan.GET("/pasien/:id/buku-kia", rmH.GetBukuKIAByPasienID)
+
+	// Surat Medis & Rujukan
+	bidan.GET("/surat-medis", suratH.GetAll)
+	bidan.GET("/surat-medis/:id", suratH.GetByID)
+	bidan.POST("/surat-medis", suratH.Create)
+	bidan.DELETE("/surat-medis/:id", suratH.Delete)
+
+	// Laporan Rekapitulasi Klinik (PWS-KIA & Dinkes)
+	bidan.GET("/laporan/kunjungan", laporanH.GetLaporanKunjungan)
+	bidan.GET("/laporan/export-csv", laporanH.ExportLaporanCSV)
 
 	// Inventori Obat
 	bidan.GET("/obat", invH.GetAllObat)
@@ -105,4 +130,16 @@ func RegisterRoutes(r *gin.Engine,
 	bidan.POST("/inventori/stok-keluar", invH.StokKeluar)
 	bidan.GET("/inventori/riwayat", invH.GetRiwayat)
 	bidan.GET("/notifikasi", invH.GetBidanNotifikasi)
+
+	// Billing & Kasir
+	bidan.GET("/tarif-layanan", billingH.GetTarifLayanan)
+	bidan.POST("/tarif-layanan", billingH.CreateTarifLayanan)
+	bidan.PUT("/tarif-layanan/:id", billingH.UpdateTarifLayanan)
+	bidan.DELETE("/tarif-layanan/:id", billingH.DeleteTarifLayanan)
+
+	bidan.GET("/tagihan", billingH.GetAllTagihan)
+	bidan.GET("/tagihan/:id", billingH.GetTagihanByID)
+	bidan.POST("/tagihan", billingH.CreateManualTagihan)
+	bidan.POST("/tagihan/:id/bayar", billingH.BayarTagihan)
+	bidan.GET("/tagihan/revenue", billingH.GetRevenueStats)
 }

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"time"
 
 	"ic-plus-backend/dto"
@@ -12,12 +13,13 @@ import (
 )
 
 type PasienHandler struct {
-	repo     repositories.PasienRepo
-	validate *validator.Validate
+	repo           repositories.PasienRepo
+	pengaturanRepo repositories.PengaturanRepo
+	validate       *validator.Validate
 }
 
-func NewPasienHandler(repo repositories.PasienRepo) *PasienHandler {
-	return &PasienHandler{repo: repo, validate: validator.New()}
+func NewPasienHandler(repo repositories.PasienRepo, pengaturanRepo repositories.PengaturanRepo) *PasienHandler {
+	return &PasienHandler{repo: repo, pengaturanRepo: pengaturanRepo, validate: validator.New()}
 }
 
 func (h *PasienHandler) GetProfile(c *gin.Context) {
@@ -73,10 +75,93 @@ func (h *PasienHandler) UpdateProfile(c *gin.Context) {
 		golDarah = pasien.GolonganDarah
 	}
 
-	err = h.repo.Update(c.Request.Context(), pasien.ID, nama, tglLahir, jk, alamat, noWa, golDarah)
+	var nik *string
+	if req.NIK != "" {
+		nik = &req.NIK
+	} else {
+		nik = pasien.NIK
+	}
+
+	var kat *string
+	if req.KategoriPasien != "" {
+		kat = &req.KategoriPasien
+	}
+
+	var alergiVal *string
+	if req.RiwayatAlergi != "" {
+		alergiVal = &req.RiwayatAlergi
+	} else {
+		alergiVal = pasien.RiwayatAlergi
+	}
+
+	err = h.repo.UpdateDetail(c.Request.Context(), pasien.ID, nama, tglLahir, jk, alamat, noWa, golDarah, nik, kat, alergiVal)
 	if err != nil {
-		utils.InternalError(c, "Gagal memperbarui profil")
+		utils.InternalError(c, "Gagal memperbarui profil: "+err.Error())
 		return
 	}
 	utils.SuccessResponse(c, "Profil berhasil diperbarui", nil)
+}
+
+// GetKartuDigital returns digital patient ID card info with barcode/QR code data.
+func (h *PasienHandler) GetKartuDigital(c *gin.Context) {
+	userID := c.GetInt("user_id")
+	pasien, err := h.repo.FindByUserID(c.Request.Context(), userID)
+	if err != nil || pasien == nil {
+		utils.NotFound(c, "Profil pasien tidak ditemukan")
+		return
+	}
+
+	namaKlinik := "Klinik Indah Care Plus"
+	alamatKlinik := "Jl. Indah Care No. 45, Jakarta"
+	if h.pengaturanRepo != nil {
+		if val, err := h.pengaturanRepo.GetByKey(c.Request.Context(), "nama_klinik"); err == nil && val != "" {
+			namaKlinik = val
+		}
+		if val, err := h.pengaturanRepo.GetByKey(c.Request.Context(), "alamat_klinik"); err == nil && val != "" {
+			alamatKlinik = val
+		}
+	}
+
+	noRM := fmt.Sprintf("RM-%05d", pasien.ID)
+	if pasien.NoRM != nil && *pasien.NoRM != "" {
+		noRM = *pasien.NoRM
+	}
+	nik := ""
+	if pasien.NIK != nil {
+		nik = *pasien.NIK
+	}
+	alamat := ""
+	if pasien.Alamat != nil {
+		alamat = *pasien.Alamat
+	}
+	golDarah := "-"
+	if pasien.GolonganDarah != nil && *pasien.GolonganDarah != "" {
+		golDarah = *pasien.GolonganDarah
+	}
+	riwayatAlergi := "Tidak ada alergi yang dilaporkan"
+	if pasien.RiwayatAlergi != nil && *pasien.RiwayatAlergi != "" {
+		riwayatAlergi = *pasien.RiwayatAlergi
+	}
+
+	resp := dto.KartuDigitalResponse{
+		ID:             pasien.ID,
+		NoRM:           noRM,
+		NamaLengkap:    pasien.NamaLengkap,
+		NIK:            nik,
+		TanggalLahir:   pasien.TanggalLahir.Format("2006-01-02"),
+		Umur:           pasien.Umur,
+		JenisKelamin:   pasien.JenisKelamin,
+		GolonganDarah:  golDarah,
+		RiwayatAlergi:  riwayatAlergi,
+		Alamat:         alamat,
+		NoWa:           pasien.NoWa,
+		KategoriPasien: pasien.KategoriPasien,
+		TanggalDaftar:  pasien.CreatedAt.Format("2006-01-02"),
+		NamaKlinik:     namaKlinik,
+		AlamatKlinik:   alamatKlinik,
+		BarcodeData:    noRM,
+		QRCodeData:     fmt.Sprintf("INDAHCARE:%s:%s", noRM, pasien.NamaLengkap),
+	}
+
+	utils.SuccessResponse(c, "Berhasil", resp)
 }

@@ -49,6 +49,10 @@ func (h *InventoriHandler) CreateObat(c *gin.Context) {
 		}
 		t, err := time.Parse("2006-01-02", dateStr)
 		if err != nil { utils.BadRequest(c, "Format tanggal kadaluarsa tidak valid"); return }
+		if t.Before(time.Now().Truncate(24 * time.Hour)) {
+			utils.BadRequest(c, "Tanggal kadaluarsa obat baru tidak boleh hari ini atau di masa lampau")
+			return
+		}
 		tglKadaluarsa = &t
 	}
 	var batch *string

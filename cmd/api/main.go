@@ -23,7 +23,7 @@ import (
 func main() {
 	// 1. Load config
 	cfg := config.GetConfig()
-	log.Println("Starting IC+ Backend...")
+	log.Println("Starting IC+ Backend API Server...")
 	log.Printf("Environment: %s", cfg.AppEnv)
 	log.Printf("Port: %s", cfg.AppPort)
 
@@ -46,16 +46,22 @@ func main() {
 	bidanRepo := repositories.NewBidanRepository(db)
 	pengaturanRepo := repositories.NewPengaturanRepository(db)
 	monitorRepo := repositories.NewMonitorRepository(db)
+	billingRepo := repositories.NewBillingRepository(db)
+	suratRepo := repositories.NewSuratMedisRepository(db)
+	laporanRepo := repositories.NewLaporanRepository(db)
 
 	// 4. Initialize services
+	billingService := services.NewBillingService(billingRepo, db)
 	antrianService := services.NewAntrianService(antrianRepo, klinikRepo)
-	rmService := services.NewRekamMedisService(rmRepo, antrianRepo, jadwalRepo, pasienRepo, db)
+	rmService := services.NewRekamMedisService(rmRepo, antrianRepo, jadwalRepo, pasienRepo, billingService, db)
 	jadwalService := services.NewJadwalService(jadwalRepo)
 	notifService := services.NewNotifikasiService(notifRepo)
 	invService := services.NewInventoriService(invRepo)
+	suratService := services.NewSuratMedisService(suratRepo, pasienRepo, rmRepo)
+	laporanService := services.NewLaporanService(laporanRepo)
 	_ = notifService
 
-	// 5. Initialize WA gateway (real Fonnte or stub for development)
+	// 5. Initialize WA gateway
 	var waGateway services.WAGateway
 	if cfg.WAAPIToken != "" && cfg.WAAPIToken != "your-fonnte-api-token" {
 		waGateway = services.NewFonnteWAGateway(cfg.WAGatewayURL, cfg.WAAPIToken)
@@ -70,10 +76,10 @@ func main() {
 
 	// 6. Initialize handlers
 	authHandler := handlers.NewAuthHandler(authService)
-	pasienHandler := handlers.NewPasienHandler(pasienRepo)
-	bidanHandler := handlers.NewBidanHandler(pasienRepo, userRepo, bidanRepo, db)
+	pasienHandler := handlers.NewPasienHandler(pasienRepo, pengaturanRepo)
+	bidanHandler := handlers.NewBidanHandler(pasienRepo, userRepo, bidanRepo, pengaturanRepo, db)
 	klinikHandler := handlers.NewKlinikHandler(klinikRepo, bidanRepo)
-	antrianHandler := handlers.NewAntrianHandler(antrianService, antrianRepo, pasienRepo)
+	antrianHandler := handlers.NewAntrianHandler(antrianService, antrianRepo, pasienRepo, pengaturanRepo, klinikRepo, userRepo, db)
 	rmHandler := handlers.NewRekamMedisHandler(rmService, rmRepo, pasienRepo, bidanRepo, klinikRepo)
 	resepHandler := handlers.NewResepHandler(rmRepo)
 	jadwalHandler := handlers.NewJadwalHandler(jadwalService, jadwalRepo, pasienRepo, bidanRepo, pengaturanRepo, scheduler)
@@ -81,6 +87,9 @@ func main() {
 	invHandler := handlers.NewInventoriHandler(invService, invRepo, bidanRepo)
 	dashHandler := handlers.NewDashboardHandler(antrianRepo, invRepo, pasienRepo, klinikRepo, jadwalRepo)
 	monitorHandler := handlers.NewMonitorHandler(monitorRepo)
+	billingHandler := handlers.NewBillingHandler(billingService, pasienRepo)
+	suratHandler := handlers.NewSuratMedisHandler(suratService, pasienRepo, bidanRepo)
+	laporanHandler := handlers.NewLaporanHandler(laporanService)
 
 	// 7. Setup Gin router
 	if cfg.AppEnv == "production" {
@@ -90,14 +99,14 @@ func main() {
 	r.Use(middleware.CORSMiddleware())
 
 	// 8. Register routes
-	routes.RegisterRoutes(r, authHandler, pasienHandler, bidanHandler, klinikHandler, antrianHandler, rmHandler, resepHandler, jadwalHandler, notifHandler, invHandler, dashHandler, monitorHandler)
+	routes.RegisterRoutes(r, authHandler, pasienHandler, bidanHandler, klinikHandler, antrianHandler, rmHandler, resepHandler, jadwalHandler, notifHandler, invHandler, dashHandler, monitorHandler, billingHandler, suratHandler, laporanHandler)
 
 	// Health check
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "time": time.Now().Format(time.RFC3339)})
 	})
 
-	// Test WhatsApp sending endpoint (Protected: Bidan only to prevent abuse)
+	// Test WhatsApp sending endpoint (Protected: Bidan only)
 	r.POST("/api/v1/test-wa", middleware.AuthMiddleware(), middleware.RequireRole("bidan"), func(c *gin.Context) {
 		var req struct {
 			Target  string `json:"target" binding:"required"`

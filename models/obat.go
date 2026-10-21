@@ -10,6 +10,7 @@ type Obat struct {
 	Satuan            string     `json:"satuan"`
 	StokMinimum       int        `json:"stok_minimum"`
 	JumlahStok        int        `json:"jumlah_stok"`
+	HargaJual         float64    `json:"harga_jual"`
 	TanggalKadaluarsa *time.Time `json:"tanggal_kadaluarsa"`
 	BatasStokKritis   int        `json:"batas_stok_kritis"`
 	CreatedAt         time.Time  `json:"created_at"`

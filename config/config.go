@@ -31,9 +31,9 @@ var (
 // GetConfig returns the singleton Config instance, loading from .env on first call.
 func GetConfig() *Config {
 	once.Do(func() {
-		err := godotenv.Load()
+		err := godotenv.Load(".env", "../.env", "../../.env")
 		if err != nil {
-			log.Println("Warning: .env file not found, using system environment variables")
+			log.Println("Notice: .env loaded or fallback to system environment variables")
 		}
 
 		expireHours, err := strconv.Atoi(getEnv("JWT_EXPIRE_HOURS", "24"))

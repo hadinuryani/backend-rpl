@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS riwayat_stok;
+DROP TABLE IF EXISTS inventori;

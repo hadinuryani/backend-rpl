@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS tagihan_item;
+DROP TABLE IF EXISTS tagihan;
+DROP TABLE IF EXISTS tarif_layanan;
+ALTER TABLE obat DROP COLUMN IF EXISTS harga_jual;

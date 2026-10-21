@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS detail_resep;
+DROP TABLE IF EXISTS resep;
+DROP TABLE IF EXISTS rekam_medis;

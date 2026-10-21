@@ -7,6 +7,7 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+	"golang.org/x/crypto/bcrypt"
 )
 
 var db *sql.DB
@@ -34,52 +35,44 @@ func Connect(dsn string) error {
 		return fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	// Auto-create settings (pengaturan) table
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS pengaturan (
-		kunci VARCHAR(100) PRIMARY KEY,
-		nilai VARCHAR(255) NOT NULL,
-		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-	)`)
-	if err != nil {
-		return fmt.Errorf("failed to create settings table: %w", err)
+	// Run database migrations
+	if err := AutoMigrate(db); err != nil {
+		return fmt.Errorf("database migration failed: %w", err)
 	}
 
-	// Seed default settings
-	settingsToSeed := map[string]string{
-		"waktu_pengingat": "08:00",
-		"nama_klinik":      "Klinik Indah Care Plus (IC+)",
-		"alamat_klinik":    "Jl. Indah Care No. 45, Jakarta",
-		"jam_kontrol":      "08:00 - selesai",
-	}
-
-	for k, v := range settingsToSeed {
-		_, err = db.Exec(`INSERT IGNORE INTO pengaturan (kunci, nilai) VALUES (?, ?)`, k, v)
-		if err != nil {
-			return fmt.Errorf("failed to seed setting %s: %w", k, err)
+	// Auto-seed default Bidan account if not exists
+	var bidanCount int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM users WHERE role = 'bidan'`).Scan(&bidanCount)
+	if bidanCount == 0 {
+		hash, err := bcrypt.GenerateFromPassword([]byte("bidan123"), 12)
+		if err == nil {
+			res, err := db.Exec(`INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'bidan')`, "bidan@ic-plus.com", string(hash))
+			if err == nil {
+				bidanUserID, _ := res.LastInsertId()
+				resBidan, err := db.Exec(`INSERT INTO bidan (user_id, nama_lengkap, no_str, no_wa) VALUES (?, ?, ?, ?)`,
+					bidanUserID, "Bidan Indah, S.Tr.Keb", "STR-1234567890", "081234567890")
+				if err == nil {
+					bidanID, _ := resBidan.LastInsertId()
+					_, _ = db.Exec(`INSERT INTO klinik_status (bidan_id, status, catatan) VALUES (?, 'buka', 'Klinik buka melayani pemeriksaan rutin')`, bidanID)
+				}
+				log.Println("Seeded default Bidan account: bidan@ic-plus.com / bidan123")
+			}
 		}
 	}
 
-	// Add reset_otp columns if they do not exist
-	var count int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM information_schema.COLUMNS 
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'reset_otp_code'`).Scan(&count)
-	if count == 0 {
-		_, err = db.Exec(`ALTER TABLE users ADD COLUMN reset_otp_code VARCHAR(6) NULL, ADD COLUMN reset_otp_expired_at DATETIME NULL`)
-		if err != nil {
-			log.Printf("Warning: failed to add reset_otp columns: %v", err)
-		}
-	}
-
-	// Add is_hamil column if it does not exist
-	var countHamil int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM information_schema.COLUMNS 
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pasien' AND COLUMN_NAME = 'is_hamil'`).Scan(&countHamil)
-	if countHamil == 0 {
-		_, err = db.Exec(`ALTER TABLE pasien ADD COLUMN is_hamil TINYINT(1) DEFAULT 0`)
-		if err != nil {
-			log.Printf("Warning: failed to add is_hamil column: %v", err)
-		} else {
-			log.Println("Added is_hamil column to pasien table")
+	// Auto-seed default Pasien account if not exists
+	var pasienCount int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM users WHERE email = 'pasien1@gmail.com'`).Scan(&pasienCount)
+	if pasienCount == 0 {
+		hash, err := bcrypt.GenerateFromPassword([]byte("pasien123"), 12)
+		if err == nil {
+			res, err := db.Exec(`INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'pasien')`, "pasien1@gmail.com", string(hash))
+			if err == nil {
+				pasienUserID, _ := res.LastInsertId()
+				_, _ = db.Exec(`INSERT INTO pasien (user_id, nama_lengkap, tanggal_lahir, jenis_kelamin, alamat, no_wa, golongan_darah) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					pasienUserID, "Siti Nurhaliza", "1996-08-15", "perempuan", "Jl. Melati No. 12, Jakarta", "081298765432", "O")
+				log.Println("Seeded default Pasien account: pasien1@gmail.com / pasien123")
+			}
 		}
 	}
 

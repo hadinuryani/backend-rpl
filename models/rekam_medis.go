@@ -10,6 +10,7 @@ type RekamMedis struct {
 	BidanID           int       `json:"bidan_id"`
 	PasienID          int       `json:"pasien_id,omitempty"`
 	KeluhanUtama      string    `json:"keluhan_utama"`
+	Tindakan          *string   `json:"tindakan,omitempty"`
 	HPHT              *string   `json:"hpht,omitempty"`
 	HPL               *string   `json:"hpl,omitempty"`
 	UsiaKehamilan     *string   `json:"usia_kehamilan,omitempty"`
@@ -30,10 +31,17 @@ type RekamMedis struct {
 	TanggalLahirAnak  *string   `json:"tanggal_lahir_anak,omitempty"`
 	JenisVaksin       *string   `json:"jenis_vaksin,omitempty"`
 	CatatanTambahan   *string   `json:"catatan_tambahan,omitempty"`
+	Saran             *string   `json:"saran,omitempty"`
+	RencanaKontrol    *string   `json:"rencana_kontrol,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 
 	// Joined fields
 	NamaPasien       string `json:"nama_pasien,omitempty"`
+	NoRM             string `json:"no_rm,omitempty"`
+	NIK              string `json:"nik,omitempty"`
+	Umur             int    `json:"umur,omitempty"`
+	GolonganDarah    string `json:"golongan_darah,omitempty"`
+	LayananNama      string `json:"layanan_nama,omitempty"`
 	TanggalKunjungan string `json:"tanggal_kunjungan,omitempty"`
 	NamaBidan        string `json:"nama_bidan,omitempty"`
 }

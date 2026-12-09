@@ -146,10 +146,11 @@ func (r *JadwalRepository) FindUpcomingForNotification(ctx context.Context, targ
 	dateStr := targetDate.Format("2006-01-02")
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT jk.id, jk.pasien_id, jk.bidan_id, jk.tanggal_kontrol, jk.catatan, jk.status_notifikasi, jk.created_at, jk.updated_at,
-		        p.nama_lengkap, p.no_wa, p.jenis_kelamin
+		        p.nama_lengkap, p.no_wa, COALESCE(u.email, ''), p.jenis_kelamin
 		 FROM jadwal_kontrol jk
 		 JOIN pasien p ON p.id = jk.pasien_id
-		 WHERE DATE(jk.tanggal_kontrol) = ? AND jk.status_notifikasi = 'belum'`, dateStr,
+		 LEFT JOIN users u ON u.id = p.user_id
+		 WHERE jk.tanggal_kontrol = ? AND jk.status_notifikasi = 'belum'`, dateStr,
 	)
 	if err != nil {
 		return nil, err
@@ -160,7 +161,7 @@ func (r *JadwalRepository) FindUpcomingForNotification(ctx context.Context, targ
 	for rows.Next() {
 		jk := models.JadwalKontrol{}
 		var tgl time.Time
-		err := rows.Scan(&jk.ID, &jk.PasienID, &jk.BidanID, &tgl, &jk.Catatan, &jk.StatusNotifikasi, &jk.CreatedAt, &jk.UpdatedAt, &jk.NamaPasien, &jk.NoWaPasien, &jk.JenisKelaminPasien)
+		err := rows.Scan(&jk.ID, &jk.PasienID, &jk.BidanID, &tgl, &jk.Catatan, &jk.StatusNotifikasi, &jk.CreatedAt, &jk.UpdatedAt, &jk.NamaPasien, &jk.NoWaPasien, &jk.EmailPasien, &jk.JenisKelaminPasien)
 		if err != nil {
 			return nil, err
 		}
@@ -198,7 +199,7 @@ func (r *JadwalRepository) FindTodaySchedules(ctx context.Context, dateStr strin
 		        p.nama_lengkap
 		 FROM jadwal_kontrol jk
 		 JOIN pasien p ON p.id = jk.pasien_id
-		 WHERE DATE(jk.tanggal_kontrol) = ?
+		 WHERE jk.tanggal_kontrol = ?
 		 ORDER BY jk.tanggal_kontrol ASC`, dateStr,
 	)
 	if err != nil {

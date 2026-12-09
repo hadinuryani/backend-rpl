@@ -16,5 +16,6 @@ type JadwalKontrol struct {
 	// Joined fields
 	NamaPasien         string `json:"nama_pasien,omitempty"`
 	NoWaPasien         string `json:"no_wa_pasien,omitempty"`
+	EmailPasien        string `json:"email_pasien,omitempty"`
 	JenisKelaminPasien string `json:"jenis_kelamin_pasien,omitempty"`
 }

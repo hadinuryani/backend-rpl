@@ -44,15 +44,34 @@ func (r *SuratMedisRepository) GenerateNomorSurat(ctx context.Context, jenis str
 }
 
 func (r *SuratMedisRepository) Create(ctx context.Context, s *models.SuratMedis) (int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin tx surat_medis: %w", err)
+	}
+	defer tx.Rollback()
+
 	if s.NomorSurat == "" {
-		no, err := r.GenerateNomorSurat(ctx, s.JenisSurat)
+		now := time.Now()
+		year := now.Year()
+		month := now.Month()
+		romanMonths := []string{"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"}
+		romanMonth := romanMonths[month]
+		jenisCode := strings.ToUpper(s.JenisSurat)
+
+		yearStart := fmt.Sprintf("%d-01-01", year)
+		yearEnd := fmt.Sprintf("%d-01-01", year+1)
+		var count int
+		err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM surat_medis WHERE tanggal_surat >= ? AND tanggal_surat < ? AND jenis_surat = ? FOR UPDATE`,
+			yearStart, yearEnd, s.JenisSurat,
+		).Scan(&count)
 		if err != nil {
 			return 0, err
 		}
-		s.NomorSurat = no
+		s.NomorSurat = fmt.Sprintf("%03d/%s/IC-PLUS/%s/%d", count+1, jenisCode, romanMonth, year)
 	}
 
-	res, err := r.db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO surat_medis (nomor_surat, jenis_surat, pasien_id, bidan_id, rekam_medis_id, tanggal_surat, keperluan, isi_surat)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.NomorSurat, s.JenisSurat, s.PasienID, s.BidanID, s.RekamMedisID, s.TanggalSurat, s.Keperluan, s.IsiSurat,
@@ -64,6 +83,9 @@ func (r *SuratMedisRepository) Create(ctx context.Context, s *models.SuratMedis)
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit surat_medis: %w", err)
 	}
 	s.ID = int(id)
 	return int(id), nil
@@ -147,11 +169,16 @@ func (r *SuratMedisRepository) FindByPasienID(ctx context.Context, pasienID int)
 		}
 		list = append(list, s)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	return list, nil
 }
 
 func (r *SuratMedisRepository) FindAll(ctx context.Context, jenis string, search string, limit, offset int) ([]models.SuratMedis, int, error) {
+	jenis = strings.TrimSpace(jenis)
+	search = strings.TrimSpace(search)
 	where := []string{"1=1"}
 	args := []interface{}{}
 
@@ -161,8 +188,7 @@ func (r *SuratMedisRepository) FindAll(ctx context.Context, jenis string, search
 	}
 	if search != "" {
 		where = append(where, "(p.nama_lengkap LIKE ? OR sm.nomor_surat LIKE ? OR sm.keperluan LIKE ?)")
-		pattern := "%" + search + "%"
-		args = append(args, pattern, pattern, pattern)
+		args = append(args, "%"+search+"%", search+"%", "%"+search+"%")
 	}
 
 	whereClause := strings.Join(where, " AND ")
@@ -214,6 +240,9 @@ func (r *SuratMedisRepository) FindAll(ctx context.Context, jenis string, search
 			s.TanggalLahirPasien = string(tglLahir)
 		}
 		list = append(list, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
 	}
 
 	return list, total, nil

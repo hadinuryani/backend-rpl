@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/models"
@@ -33,7 +34,10 @@ type CreateRekamMedisParams struct {
 	NamaAnak          *string
 	TanggalLahirAnak  *string
 	JenisVaksin       *string
+	Tindakan          *string
 	CatatanTambahan   *string
+	Saran             *string
+	RencanaKontrol    *string
 	Details           []struct {
 		ObatID, Jumlah     int
 		Dosis, AturanPakai string
@@ -76,21 +80,21 @@ func (r *RekamMedisRepository) CreateWithParamsTx(ctx context.Context, tx *sql.T
 
 	result, err := tx.ExecContext(ctx,
 		`INSERT INTO rekam_medis (
-			antrian_id, kategori_kunjungan, bidan_id, keluhan_utama,
+			antrian_id, kategori_kunjungan, bidan_id, keluhan_utama, tindakan,
 			hpht, hpl, usia_kehamilan, gpa,
 			tekanan_darah, berat_badan, tinggi_badan, lingkar_kepala, suhu_tubuh,
 			tinggi_fundus_uteri, kondisi_janin, djj, lila, posisi_janin,
 			metode_kb, tanggal_kembali_kb,
 			nama_anak, tanggal_lahir_anak, jenis_vaksin,
-			catatan_tambahan
-		 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.AntrianID, kat, p.BidanID, p.KeluhanUtama,
+			catatan_tambahan, saran, rencana_kontrol
+		 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.AntrianID, kat, p.BidanID, p.KeluhanUtama, p.Tindakan,
 		p.HPHT, p.HPL, p.UsiaKehamilan, p.GPA,
 		p.TekananDarah, p.BeratBadan, p.TinggiBadan, p.LingkarKepala, p.SuhuTubuh,
 		p.TinggiFundusUteri, p.KondisiJanin, p.DJJ, p.LILA, p.PosisiJanin,
 		p.MetodeKB, p.TanggalKembaliKB,
 		p.NamaAnak, p.TanggalLahirAnak, p.JenisVaksin,
-		p.CatatanTambahan,
+		p.CatatanTambahan, p.Saran, p.RencanaKontrol,
 	)
 	if err != nil {
 		return 0, 0, fmt.Errorf("insert rekam_medis: %w", err)
@@ -134,7 +138,10 @@ func (r *RekamMedisRepository) CreateWithParamsTx(ctx context.Context, tx *sql.T
 			`SELECT id, jumlah_stok FROM inventori WHERE obat_id = ? FOR UPDATE`, d.ObatID,
 		).Scan(&inventoriID, &currentStok)
 		if err != nil {
-			continue
+			if err == sql.ErrNoRows {
+				return 0, 0, fmt.Errorf("stok inventori untuk obat ID %d tidak ditemukan", d.ObatID)
+			}
+			return 0, 0, fmt.Errorf("cek stok inventori: %w", err)
 		}
 		if currentStok < jumlah {
 			return 0, 0, fmt.Errorf("stok obat tidak mencukupi (tersedia: %d, dibutuhkan: %d)", currentStok, jumlah)
@@ -169,20 +176,26 @@ func (r *RekamMedisRepository) scanRekamMedis(scanner interface {
 }) (*models.RekamMedis, error) {
 	rm := &models.RekamMedis{}
 	var tglKunjungan, hphtBytes, hplBytes, tglKembaliKBBytes, tglLahirAnakBytes []byte
+	var noRM, nik, golDarah, layananNama sql.NullString
 
 	err := scanner.Scan(
 		&rm.ID, &rm.AntrianID, &rm.KategoriKunjungan, &rm.BidanID, &rm.PasienID,
-		&rm.KeluhanUtama, &hphtBytes, &hplBytes, &rm.UsiaKehamilan, &rm.GPA,
+		&rm.KeluhanUtama, &rm.Tindakan, &hphtBytes, &hplBytes, &rm.UsiaKehamilan, &rm.GPA,
 		&rm.TekananDarah, &rm.BeratBadan, &rm.TinggiBadan, &rm.LingkarKepala, &rm.SuhuTubuh,
 		&rm.TinggiFundusUteri, &rm.KondisiJanin, &rm.DJJ, &rm.LILA, &rm.PosisiJanin,
 		&rm.MetodeKB, &tglKembaliKBBytes,
 		&rm.NamaAnak, &tglLahirAnakBytes, &rm.JenisVaksin,
-		&rm.CatatanTambahan, &rm.CreatedAt,
-		&rm.NamaPasien, &tglKunjungan, &rm.NamaBidan,
+		&rm.CatatanTambahan, &rm.Saran, &rm.RencanaKontrol, &rm.CreatedAt,
+		&rm.NamaPasien, &noRM, &nik, &rm.Umur, &golDarah, &layananNama, &tglKunjungan, &rm.NamaBidan,
 	)
 	if err != nil {
 		return nil, err
 	}
+
+	if noRM.Valid { rm.NoRM = noRM.String }
+	if nik.Valid { rm.NIK = nik.String }
+	if golDarah.Valid { rm.GolonganDarah = golDarah.String }
+	if layananNama.Valid { rm.LayananNama = layananNama.String }
 
 	if len(hphtBytes) > 0 {
 		str := string(hphtBytes)
@@ -214,14 +227,56 @@ func (r *RekamMedisRepository) scanRekamMedis(scanner interface {
 
 const selectRekamMedisCols = `
 	rm.id, rm.antrian_id, COALESCE(rm.kategori_kunjungan, 'umum'), rm.bidan_id, p.id,
-	rm.keluhan_utama, rm.hpht, rm.hpl, rm.usia_kehamilan, rm.gpa,
+	rm.keluhan_utama, rm.tindakan, rm.hpht, rm.hpl, rm.usia_kehamilan, rm.gpa,
 	rm.tekanan_darah, rm.berat_badan, rm.tinggi_badan, rm.lingkar_kepala, rm.suhu_tubuh,
 	rm.tinggi_fundus_uteri, rm.kondisi_janin, rm.djj, rm.lila, rm.posisi_janin,
 	rm.metode_kb, rm.tanggal_kembali_kb,
 	rm.nama_anak, rm.tanggal_lahir_anak, rm.jenis_vaksin,
-	rm.catatan_tambahan, rm.created_at,
-	p.nama_lengkap, a.tanggal_kunjungan, b.nama_lengkap
+	rm.catatan_tambahan, rm.saran, rm.rencana_kontrol, rm.created_at,
+	p.nama_lengkap, p.no_rm, p.nik, TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()), p.golongan_darah, COALESCE(a.layanan_nama, ''), a.tanggal_kunjungan, b.nama_lengkap
 `
+
+func (r *RekamMedisRepository) FindAll(ctx context.Context, search, kategori string, limit, offset int) ([]models.RekamMedis, int, error) {
+	search = strings.TrimSpace(search)
+	kategori = strings.TrimSpace(kategori)
+	var total int
+	countQ := `
+		SELECT COUNT(*) FROM rekam_medis rm
+		JOIN antrian a ON a.id = rm.antrian_id
+		JOIN pasien p ON p.id = a.pasien_id
+		WHERE (? = '' OR ? = 'semua' OR rm.kategori_kunjungan = ? OR a.layanan_nama LIKE CONCAT('%', ?, '%'))
+		  AND (? = '' OR p.nama_lengkap LIKE CONCAT('%', ?, '%') OR p.no_rm LIKE CONCAT(?, '%') OR p.nik LIKE CONCAT(?, '%') OR rm.keluhan_utama LIKE CONCAT('%', ?, '%') OR a.layanan_nama LIKE CONCAT('%', ?, '%'))
+	`
+	if err := r.db.QueryRowContext(ctx, countQ, kategori, kategori, kategori, kategori, search, search, search, search, search, search).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT `+selectRekamMedisCols+`
+		 FROM rekam_medis rm
+		 JOIN antrian a ON a.id = rm.antrian_id
+		 JOIN pasien p ON p.id = a.pasien_id
+		 JOIN bidan b ON b.id = rm.bidan_id
+		 WHERE (? = '' OR ? = 'semua' OR rm.kategori_kunjungan = ? OR a.layanan_nama LIKE CONCAT('%', ?, '%'))
+		   AND (? = '' OR p.nama_lengkap LIKE CONCAT('%', ?, '%') OR p.no_rm LIKE CONCAT(?, '%') OR p.nik LIKE CONCAT(?, '%') OR rm.keluhan_utama LIKE CONCAT('%', ?, '%') OR a.layanan_nama LIKE CONCAT('%', ?, '%'))
+		 ORDER BY rm.created_at DESC LIMIT ? OFFSET ?`,
+		kategori, kategori, kategori, kategori, search, search, search, search, search, search, limit, offset,
+	)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var list []models.RekamMedis
+	for rows.Next() {
+		rm, err := r.scanRekamMedis(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		list = append(list, *rm)
+	}
+	return list, total, rows.Err()
+}
 
 func (r *RekamMedisRepository) FindByID(ctx context.Context, id int) (*models.RekamMedis, error) {
 	row := r.db.QueryRowContext(ctx,

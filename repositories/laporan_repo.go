@@ -27,7 +27,7 @@ func (r *LaporanRepository) GetLaporanKunjungan(ctx context.Context, startDate, 
 	whereClause := "1=1"
 	args := []interface{}{}
 	if startDate != "" && endDate != "" {
-		whereClause = "DATE(rm.created_at) BETWEEN ? AND ?"
+		whereClause = "rm.created_at >= ? AND rm.created_at < DATE_ADD(?, INTERVAL 1 DAY)"
 		args = append(args, startDate, endDate)
 	}
 
@@ -62,6 +62,7 @@ func (r *LaporanRepository) GetLaporanKunjungan(ctx context.Context, startDate, 
 			}
 		}
 	}
+	_ = rows.Err()
 	lap.TotalKunjungan = total
 
 	// 2. Breakdown KB methods
@@ -80,6 +81,7 @@ func (r *LaporanRepository) GetLaporanKunjungan(ctx context.Context, startDate, 
 				lap.BreakdownMetodeKB[metode] = count
 			}
 		}
+		_ = kbRows.Err()
 	}
 
 	// 3. Top Vaksin
@@ -98,21 +100,22 @@ func (r *LaporanRepository) GetLaporanKunjungan(ctx context.Context, startDate, 
 				lap.TopVaksin = append(lap.TopVaksin, item)
 			}
 		}
+		_ = vaksinRows.Err()
 	}
 
 	// 4. Top Layanan Medis (from tagihan_item)
 	layananWhere := "ti.jenis_item = 'layanan'"
 	layananArgs := []interface{}{}
 	if startDate != "" && endDate != "" {
-		layananWhere += " AND DATE(t.created_at) BETWEEN ? AND ?"
+		layananWhere += " AND t.created_at >= ? AND t.created_at < DATE_ADD(?, INTERVAL 1 DAY)"
 		layananArgs = append(layananArgs, startDate, endDate)
 	}
 	layananRows, err := r.db.QueryContext(ctx,
-		`SELECT ti.deskripsi, SUM(ti.jumlah) as cnt
+		`SELECT ti.nama_item, SUM(ti.jumlah) as cnt
 		 FROM tagihan_item ti
 		 JOIN tagihan t ON t.id = ti.tagihan_id
 		 WHERE `+layananWhere+`
-		 GROUP BY ti.deskripsi
+		 GROUP BY ti.nama_item
 		 ORDER BY cnt DESC LIMIT 5`, layananArgs...)
 	if err == nil {
 		defer layananRows.Close()
@@ -122,18 +125,21 @@ func (r *LaporanRepository) GetLaporanKunjungan(ctx context.Context, startDate, 
 				lap.TopLayanan = append(lap.TopLayanan, item)
 			}
 		}
+		_ = layananRows.Err()
 	}
 
 	// 5. Top Obat Keluar
 	obatWhere := "1=1"
 	obatArgs := []interface{}{}
 	if startDate != "" && endDate != "" {
-		obatWhere += " AND DATE(dr.created_at) BETWEEN ? AND ?"
+		obatWhere += " AND rm.created_at >= ? AND rm.created_at < DATE_ADD(?, INTERVAL 1 DAY)"
 		obatArgs = append(obatArgs, startDate, endDate)
 	}
 	obatRows, err := r.db.QueryContext(ctx,
 		`SELECT o.nama_obat, SUM(dr.jumlah) as cnt
 		 FROM detail_resep dr
+		 JOIN resep r ON r.id = dr.resep_id
+		 JOIN rekam_medis rm ON rm.id = r.rekam_medis_id
 		 JOIN obat o ON o.id = dr.obat_id
 		 WHERE `+obatWhere+`
 		 GROUP BY o.nama_obat
@@ -146,6 +152,7 @@ func (r *LaporanRepository) GetLaporanKunjungan(ctx context.Context, startDate, 
 				lap.TopObatKeluar = append(lap.TopObatKeluar, item)
 			}
 		}
+		_ = obatRows.Err()
 	}
 
 	return lap, nil

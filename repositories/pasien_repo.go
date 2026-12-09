@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/models"
@@ -84,14 +85,17 @@ func (r *PasienRepository) CreateByBidan(ctx context.Context, tx *sql.Tx, nama s
 // FindByUserID retrieves a patient by their user ID.
 func (r *PasienRepository) FindByUserID(ctx context.Context, userID int) (*models.Pasien, error) {
 	pasien := &models.Pasien{}
-	var noRMVal, nikVal, alamatVal, golDarahVal, katVal, alergiVal sql.NullString
+	var noRMVal, nikVal, emailVal, alamatVal, golDarahVal, katVal, alergiVal, kdNama, kdHp, suamiVal sql.NullString
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, user_id, no_rm, nama_lengkap, nik, tanggal_lahir, jenis_kelamin, kategori_pasien, alamat, no_wa, golongan_darah, riwayat_alergi, created_at, updated_at,
-		        TIMESTAMPDIFF(YEAR, tanggal_lahir, CURDATE()) as umur, is_hamil
-		 FROM pasien WHERE user_id = ?`,
+		`SELECT p.id, p.user_id, p.no_rm, p.nama_lengkap, p.nik, COALESCE(u.email, ''), p.tanggal_lahir, p.jenis_kelamin, p.kategori_pasien,
+		        p.alamat, p.kontak_darurat_nama, p.kontak_darurat_hp, p.nama_suami, p.no_wa, p.golongan_darah, p.riwayat_alergi,
+		        p.created_at, p.updated_at, TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.is_hamil
+		 FROM pasien p
+		 LEFT JOIN users u ON u.id = p.user_id
+		 WHERE p.user_id = ?`,
 		userID,
-	).Scan(&pasien.ID, &pasien.UserID, &noRMVal, &pasien.NamaLengkap, &nikVal, &pasien.TanggalLahir, &pasien.JenisKelamin,
-		&katVal, &alamatVal, &pasien.NoWa, &golDarahVal, &alergiVal, &pasien.CreatedAt, &pasien.UpdatedAt, &pasien.Umur, &pasien.IsHamil)
+	).Scan(&pasien.ID, &pasien.UserID, &noRMVal, &pasien.NamaLengkap, &nikVal, &emailVal, &pasien.TanggalLahir, &pasien.JenisKelamin,
+		&katVal, &alamatVal, &kdNama, &kdHp, &suamiVal, &pasien.NoWa, &golDarahVal, &alergiVal, &pasien.CreatedAt, &pasien.UpdatedAt, &pasien.Umur, &pasien.IsHamil)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -102,8 +106,12 @@ func (r *PasienRepository) FindByUserID(ctx context.Context, userID int) (*model
 
 	if noRMVal.Valid { pasien.NoRM = &noRMVal.String }
 	if nikVal.Valid { pasien.NIK = &nikVal.String }
+	if emailVal.Valid { pasien.Email = emailVal.String }
 	if katVal.Valid { pasien.KategoriPasien = katVal.String } else { pasien.KategoriPasien = "umum" }
 	if alamatVal.Valid { pasien.Alamat = &alamatVal.String }
+	if kdNama.Valid { pasien.KontakDaruratNama = &kdNama.String }
+	if kdHp.Valid { pasien.KontakDaruratHp = &kdHp.String }
+	if suamiVal.Valid { pasien.NamaSuami = &suamiVal.String }
 	if golDarahVal.Valid { pasien.GolonganDarah = &golDarahVal.String }
 	if alergiVal.Valid { pasien.RiwayatAlergi = &alergiVal.String }
 
@@ -113,14 +121,18 @@ func (r *PasienRepository) FindByUserID(ctx context.Context, userID int) (*model
 // FindByID retrieves a patient by their pasien ID.
 func (r *PasienRepository) FindByID(ctx context.Context, id int) (*models.Pasien, error) {
 	pasien := &models.Pasien{}
-	var noRMVal, nikVal, alamatVal, golDarahVal, katVal, alergiVal sql.NullString
+	var noRMVal, nikVal, emailVal, alamatVal, golDarahVal, katVal, alergiVal, kdNama, kdHp, suami sql.NullString
 	err := r.db.QueryRowContext(ctx,
-		`SELECT id, user_id, no_rm, nama_lengkap, nik, tanggal_lahir, jenis_kelamin, kategori_pasien, alamat, no_wa, golongan_darah, riwayat_alergi, created_at, updated_at,
-		        TIMESTAMPDIFF(YEAR, tanggal_lahir, CURDATE()) as umur, is_hamil
-		 FROM pasien WHERE id = ?`,
+		`SELECT p.id, p.user_id, p.no_rm, p.nama_lengkap, p.nik, COALESCE(u.email, ''), p.tanggal_lahir,
+		        p.jenis_kelamin, p.kategori_pasien, p.alamat, p.kontak_darurat_nama, p.kontak_darurat_hp,
+		        p.nama_suami, p.no_wa, p.golongan_darah, p.riwayat_alergi, p.created_at, p.updated_at,
+		        TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.is_hamil
+		 FROM pasien p
+		 LEFT JOIN users u ON u.id = p.user_id
+		 WHERE p.id = ?`,
 		id,
-	).Scan(&pasien.ID, &pasien.UserID, &noRMVal, &pasien.NamaLengkap, &nikVal, &pasien.TanggalLahir, &pasien.JenisKelamin,
-		&katVal, &alamatVal, &pasien.NoWa, &golDarahVal, &alergiVal, &pasien.CreatedAt, &pasien.UpdatedAt, &pasien.Umur, &pasien.IsHamil)
+	).Scan(&pasien.ID, &pasien.UserID, &noRMVal, &pasien.NamaLengkap, &nikVal, &emailVal, &pasien.TanggalLahir, &pasien.JenisKelamin,
+		&katVal, &alamatVal, &kdNama, &kdHp, &suami, &pasien.NoWa, &golDarahVal, &alergiVal, &pasien.CreatedAt, &pasien.UpdatedAt, &pasien.Umur, &pasien.IsHamil)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -131,8 +143,12 @@ func (r *PasienRepository) FindByID(ctx context.Context, id int) (*models.Pasien
 
 	if noRMVal.Valid { pasien.NoRM = &noRMVal.String }
 	if nikVal.Valid { pasien.NIK = &nikVal.String }
+	if emailVal.Valid { pasien.Email = emailVal.String }
 	if katVal.Valid { pasien.KategoriPasien = katVal.String } else { pasien.KategoriPasien = "umum" }
 	if alamatVal.Valid { pasien.Alamat = &alamatVal.String }
+	if kdNama.Valid { pasien.KontakDaruratNama = &kdNama.String }
+	if kdHp.Valid { pasien.KontakDaruratHp = &kdHp.String }
+	if suami.Valid { pasien.NamaSuami = &suami.String }
 	if golDarahVal.Valid { pasien.GolonganDarah = &golDarahVal.String }
 	if alergiVal.Valid { pasien.RiwayatAlergi = &alergiVal.String }
 
@@ -154,32 +170,60 @@ func (r *PasienRepository) Update(ctx context.Context, id int, nama string, tglL
 
 // UpdateDetail updates full patient profile including NIK, KategoriPasien, and RiwayatAlergi.
 func (r *PasienRepository) UpdateDetail(ctx context.Context, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah, nik, kategori, alergi *string) error {
-	_, err := r.db.ExecContext(ctx,
-		`UPDATE pasien SET nama_lengkap=?, tanggal_lahir=?, jenis_kelamin=?, alamat=?, no_wa=?, golongan_darah=?, nik=?, kategori_pasien=COALESCE(?, kategori_pasien), riwayat_alergi=COALESCE(?, riwayat_alergi)
-		 WHERE id = ?`,
-		nama, tglLahir, jenisKelamin, alamat, noWa, golDarah, nik, kategori, alergi, id,
-	)
+	return r.UpdateDetailTx(ctx, nil, id, nama, tglLahir, jenisKelamin, alamat, noWa, golDarah, nik, kategori, alergi)
+}
+
+// UpdateDetailTx updates full patient profile optionally within a transaction.
+func (r *PasienRepository) UpdateDetailTx(ctx context.Context, tx *sql.Tx, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah, nik, kategori, alergi *string) error {
+	query := `UPDATE pasien SET nama_lengkap=?, tanggal_lahir=?, jenis_kelamin=?, alamat=?, no_wa=?, golongan_darah=?, nik=?, kategori_pasien=COALESCE(?, kategori_pasien), riwayat_alergi=COALESCE(?, riwayat_alergi)
+		 WHERE id = ?`
+	var err error
+	if tx != nil {
+		_, err = tx.ExecContext(ctx, query, nama, tglLahir, jenisKelamin, alamat, noWa, golDarah, nik, kategori, alergi, id)
+	} else {
+		_, err = r.db.ExecContext(ctx, query, nama, tglLahir, jenisKelamin, alamat, noWa, golDarah, nik, kategori, alergi, id)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to update pasien detail: %w", err)
 	}
 	return nil
 }
 
+// UpdateExtendedProfile updates patient emergency contact and spouse name.
+func (r *PasienRepository) UpdateExtendedProfile(ctx context.Context, id int, kontakDaruratNama, kontakDaruratHp, namaSuami *string) error {
+	return r.UpdateExtendedProfileTx(ctx, nil, id, kontakDaruratNama, kontakDaruratHp, namaSuami)
+}
+
+// UpdateExtendedProfileTx updates patient emergency contact and spouse name optionally within a transaction.
+func (r *PasienRepository) UpdateExtendedProfileTx(ctx context.Context, tx *sql.Tx, id int, kontakDaruratNama, kontakDaruratHp, namaSuami *string) error {
+	query := `UPDATE pasien SET kontak_darurat_nama=COALESCE(?, kontak_darurat_nama), kontak_darurat_hp=COALESCE(?, kontak_darurat_hp), nama_suami=COALESCE(?, nama_suami) WHERE id=?`
+	if tx != nil {
+		_, err := tx.ExecContext(ctx, query, kontakDaruratNama, kontakDaruratHp, namaSuami, id)
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, query, kontakDaruratNama, kontakDaruratHp, namaSuami, id)
+	return err
+}
+
 // FindAll retrieves all patients with optional search (name, No. RM, NIK, WhatsApp) and pagination.
 func (r *PasienRepository) FindAll(ctx context.Context, search string, limit, offset int) ([]models.Pasien, int, error) {
+	search = strings.TrimSpace(search)
 	var total int
-	countQuery := `SELECT COUNT(*) FROM pasien WHERE (? = '' OR nama_lengkap LIKE CONCAT('%', ?, '%') OR no_rm LIKE CONCAT('%', ?, '%') OR no_wa LIKE CONCAT('%', ?, '%') OR nik LIKE CONCAT('%', ?, '%'))`
+	countQuery := `SELECT COUNT(*) FROM pasien WHERE (? = '' OR nama_lengkap LIKE CONCAT('%', ?, '%') OR no_rm LIKE CONCAT(?, '%') OR no_wa LIKE CONCAT(?, '%') OR nik LIKE CONCAT(?, '%'))`
 	err := r.db.QueryRowContext(ctx, countQuery, search, search, search, search, search).Scan(&total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to count pasien: %w", err)
 	}
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, user_id, no_rm, nama_lengkap, nik, tanggal_lahir, jenis_kelamin, kategori_pasien, alamat, no_wa, golongan_darah, riwayat_alergi, created_at, updated_at,
-		        TIMESTAMPDIFF(YEAR, tanggal_lahir, CURDATE()) as umur, is_hamil
-		 FROM pasien
-		 WHERE (? = '' OR nama_lengkap LIKE CONCAT('%', ?, '%') OR no_rm LIKE CONCAT('%', ?, '%') OR no_wa LIKE CONCAT('%', ?, '%') OR nik LIKE CONCAT('%', ?, '%'))
-		 ORDER BY created_at DESC
+		`SELECT p.id, p.user_id, p.no_rm, p.nama_lengkap, p.nik, COALESCE(u.email, ''), p.tanggal_lahir,
+		        p.jenis_kelamin, p.kategori_pasien, p.alamat, p.kontak_darurat_nama, p.kontak_darurat_hp,
+		        p.nama_suami, p.no_wa, p.golongan_darah, p.riwayat_alergi, p.created_at, p.updated_at,
+		        TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.is_hamil
+		 FROM pasien p
+		 LEFT JOIN users u ON u.id = p.user_id
+		 WHERE (? = '' OR p.nama_lengkap LIKE CONCAT('%', ?, '%') OR p.no_rm LIKE CONCAT(?, '%') OR p.no_wa LIKE CONCAT(?, '%') OR p.nik LIKE CONCAT(?, '%'))
+		 ORDER BY p.created_at DESC
 		 LIMIT ? OFFSET ?`,
 		search, search, search, search, search, limit, offset,
 	)
@@ -191,17 +235,21 @@ func (r *PasienRepository) FindAll(ctx context.Context, search string, limit, of
 	var patients []models.Pasien
 	for rows.Next() {
 		p := models.Pasien{}
-		var noRMVal, nikVal, alamatVal, golDarahVal, katVal, alergiVal sql.NullString
-		err := rows.Scan(&p.ID, &p.UserID, &noRMVal, &p.NamaLengkap, &nikVal, &p.TanggalLahir, &p.JenisKelamin,
-			&katVal, &alamatVal, &p.NoWa, &golDarahVal, &alergiVal, &p.CreatedAt, &p.UpdatedAt, &p.Umur, &p.IsHamil)
+		var noRMVal, nikVal, emailVal, alamatVal, golDarahVal, katVal, alergiVal, kdNama, kdHp, suami sql.NullString
+		err := rows.Scan(&p.ID, &p.UserID, &noRMVal, &p.NamaLengkap, &nikVal, &emailVal, &p.TanggalLahir, &p.JenisKelamin,
+			&katVal, &alamatVal, &kdNama, &kdHp, &suami, &p.NoWa, &golDarahVal, &alergiVal, &p.CreatedAt, &p.UpdatedAt, &p.Umur, &p.IsHamil)
 		if err != nil {
 			return nil, 0, fmt.Errorf("failed to scan pasien row: %w", err)
 		}
 
 		if noRMVal.Valid { p.NoRM = &noRMVal.String }
 		if nikVal.Valid { p.NIK = &nikVal.String }
+		if emailVal.Valid { p.Email = emailVal.String }
 		if katVal.Valid { p.KategoriPasien = katVal.String } else { p.KategoriPasien = "umum" }
 		if alamatVal.Valid { p.Alamat = &alamatVal.String }
+		if kdNama.Valid { p.KontakDaruratNama = &kdNama.String }
+		if kdHp.Valid { p.KontakDaruratHp = &kdHp.String }
+		if suami.Valid { p.NamaSuami = &suami.String }
 		if golDarahVal.Valid { p.GolonganDarah = &golDarahVal.String }
 		if alergiVal.Valid { p.RiwayatAlergi = &alergiVal.String }
 

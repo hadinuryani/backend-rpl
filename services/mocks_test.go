@@ -213,6 +213,10 @@ func (m *MockPasienRepo) UpdateDetail(ctx context.Context, id int, nama string, 
 	return m.Update(ctx, id, nama, tglLahir, jenisKelamin, alamat, noWa, golDarah)
 }
 
+func (m *MockPasienRepo) UpdateDetailTx(ctx context.Context, tx *sql.Tx, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah, nik, kategori, alergi *string) error {
+	return m.UpdateDetail(ctx, id, nama, tglLahir, jenisKelamin, alamat, noWa, golDarah, nik, kategori, alergi)
+}
+
 func (m *MockPasienRepo) UpdateIsHamil(ctx context.Context, id int, isHamil bool) error {
 	if m.ErrorToReturn != nil {
 		return m.ErrorToReturn
@@ -227,6 +231,25 @@ func (m *MockPasienRepo) UpdateIsHamil(ctx context.Context, id int, isHamil bool
 
 func (m *MockPasienRepo) UpdateIsHamilTx(ctx context.Context, tx *sql.Tx, id int, isHamil bool) error {
 	return m.UpdateIsHamil(ctx, id, isHamil)
+}
+
+func (m *MockPasienRepo) UpdateExtendedProfile(ctx context.Context, id int, kontakDaruratNama, kontakDaruratHp, namaSuami *string) error {
+	if m.ErrorToReturn != nil {
+		return m.ErrorToReturn
+	}
+	p, ok := m.Pasiens[id]
+	if !ok {
+		return errors.New("pasien not found")
+	}
+	p.KontakDaruratNama = kontakDaruratNama
+	p.KontakDaruratHp = kontakDaruratHp
+	p.NamaSuami = namaSuami
+	p.UpdatedAt = time.Now()
+	return nil
+}
+
+func (m *MockPasienRepo) UpdateExtendedProfileTx(ctx context.Context, tx *sql.Tx, id int, kontakDaruratNama, kontakDaruratHp, namaSuami *string) error {
+	return m.UpdateExtendedProfile(ctx, id, kontakDaruratNama, kontakDaruratHp, namaSuami)
 }
 
 // MockAntrianRepo implements repositories.AntrianRepo
@@ -266,6 +289,10 @@ func (m *MockAntrianRepo) FindByID(ctx context.Context, id int) (*models.Antrian
 	return nil, m.ErrorToReturn
 }
 
+func (m *MockAntrianRepo) FindByIDTx(ctx context.Context, tx *sql.Tx, id int) (*models.Antrian, error) {
+	return m.FindByID(ctx, id)
+}
+
 func (m *MockAntrianRepo) FindByDateAndStatus(ctx context.Context, dateStr string, status string, limit, offset int) ([]models.Antrian, int, error) {
 	return nil, 0, m.ErrorToReturn
 }
@@ -276,6 +303,26 @@ func (m *MockAntrianRepo) UpdateStatus(ctx context.Context, id int, status strin
 
 func (m *MockAntrianRepo) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, status string) error {
 	return m.ErrorToReturn
+}
+
+func (m *MockAntrianRepo) UpdateVisitMeta(ctx context.Context, id int, noRegistrasi, layananNama, layananID, jamJanji, jamHadir, statusKedatangan, catatanPasien string) error {
+	return m.ErrorToReturn
+}
+
+func (m *MockAntrianRepo) CountActiveByDate(ctx context.Context, dateStr string) (int, error) {
+	return m.CountTodayVal, m.ErrorToReturn
+}
+
+func (m *MockAntrianRepo) UpdateStatusWithNote(ctx context.Context, id int, status, catatanBidan string) error {
+	return m.ErrorToReturn
+}
+
+func (m *MockAntrianRepo) CancelWithReason(ctx context.Context, id int, reason, cancelledBy string) error {
+	return m.ErrorToReturn
+}
+
+func (m *MockAntrianRepo) FindAllBidan(ctx context.Context, statusFilter, search string, limit, offset int) ([]models.Antrian, int, error) {
+	return nil, 0, m.ErrorToReturn
 }
 
 func (m *MockAntrianRepo) Panggil(ctx context.Context, id int, ruang string) (*models.Antrian, error) {
@@ -685,6 +732,17 @@ func (m *MockBillingRepo) GetRevenueStats(ctx context.Context) (*models.RevenueS
 	return m.Revenue, nil
 }
 
+func (m *MockBillingRepo) MarkEmailSent(ctx context.Context, id int) error {
+	if m.ErrorToReturn != nil {
+		return m.ErrorToReturn
+	}
+	if t, ok := m.TagihanMap[id]; ok {
+		t.EmailTerkirim = true
+		return nil
+	}
+	return errors.New("tagihan tidak ditemukan")
+}
+
 // MockInventoriRepo implements repositories.InventoriRepo
 type MockInventoriRepo struct {
 	ObatMap       map[int]*models.Obat
@@ -762,6 +820,29 @@ func (m *MockInventoriRepo) UpdateObat(ctx context.Context, id int, nama, katego
 	return nil
 }
 
+func (m *MockInventoriRepo) UpdateObatMeta(ctx context.Context, id int, kodeObat, suhuSimpan *string, hargaBeli, hargaJual *float64) error {
+	if m.ErrorToReturn != nil {
+		return m.ErrorToReturn
+	}
+	o, ok := m.ObatMap[id]
+	if !ok {
+		return errors.New("obat tidak ditemukan")
+	}
+	if kodeObat != nil {
+		o.KodeObat = *kodeObat
+	}
+	if suhuSimpan != nil {
+		o.SuhuSimpan = *suhuSimpan
+	}
+	if hargaBeli != nil {
+		o.HargaBeli = *hargaBeli
+	}
+	if hargaJual != nil {
+		o.HargaJual = *hargaJual
+	}
+	return nil
+}
+
 func (m *MockInventoriRepo) DeleteObat(ctx context.Context, id int) error {
 	if m.ErrorToReturn != nil {
 		return m.ErrorToReturn
@@ -784,6 +865,10 @@ func (m *MockInventoriRepo) FindAllInventori(ctx context.Context, statusFilter s
 }
 
 func (m *MockInventoriRepo) StokMasuk(ctx context.Context, inventoriID, bidanID, jumlah int, keterangan *string, tanggalKadaluarsa *time.Time, batchNumber *string) error {
+	return m.StokMasukTx(ctx, nil, inventoriID, bidanID, jumlah, keterangan, tanggalKadaluarsa, batchNumber)
+}
+
+func (m *MockInventoriRepo) StokMasukTx(ctx context.Context, tx *sql.Tx, inventoriID, bidanID, jumlah int, keterangan *string, tanggalKadaluarsa *time.Time, batchNumber *string) error {
 	if m.ErrorToReturn != nil {
 		return m.ErrorToReturn
 	}

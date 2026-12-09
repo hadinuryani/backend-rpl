@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/models"
@@ -47,8 +48,14 @@ func (r *AntrianRepository) FindByPasienID(ctx context.Context, pasienID, limit,
 	r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM antrian WHERE pasien_id=?`, pasienID).Scan(&total)
 
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT id, pasien_id, tanggal_kunjungan, no_antrian, keluhan, status, is_cito, prioritas_alasan, is_called, waktu_panggil, panggilan_ke, ruang_panggil, created_at, updated_at
-		 FROM antrian WHERE pasien_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+		`SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.no_registrasi, a.layanan_nama, a.layanan_id,
+		        a.jam_janji, a.jam_hadir, COALESCE(a.status_kedatangan, 'hadir'), a.keluhan, a.status,
+		        a.is_cito, a.prioritas_alasan, a.catatan_pasien, a.alasan_batal, a.dibatalkan_oleh, a.catatan_bidan, a.waktu_selesai,
+		        a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
+		        p.nama_lengkap, COALESCE(p.no_rm,''), COALESCE(p.nik,''), p.no_wa
+		 FROM antrian a
+		 JOIN pasien p ON p.id = a.pasien_id
+		 WHERE a.pasien_id=? ORDER BY a.created_at DESC LIMIT ? OFFSET ?`,
 		pasienID, limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -62,10 +69,26 @@ func (r *AntrianRepository) FindByPasienID(ctx context.Context, pasienID, limit,
 		var isCalled sql.NullBool
 		var waktuPanggil sql.NullTime
 		var panggilanKe sql.NullInt32
-		var ruangPanggil, prioritasAlasan sql.NullString
-		rows.Scan(&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &a.Keluhan, &a.Status, &a.IsCito, &prioritasAlasan, &isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt)
+		var noReg, layananNama, layananID, jamJanji, jamHadir, ruangPanggil, prioritasAlasan, catPasien, alasanBatal, dibatalkanOleh, catBidan, waktuSel sql.NullString
+		rows.Scan(
+			&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &noReg, &layananNama, &layananID,
+			&jamJanji, &jamHadir, &a.StatusKedatangan, &a.Keluhan, &a.Status,
+			&a.IsCito, &prioritasAlasan, &catPasien, &alasanBatal, &dibatalkanOleh, &catBidan, &waktuSel,
+			&isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt,
+			&a.NamaPasien, &a.NoRM, &a.NIK, &a.NoWa,
+		)
 		a.TanggalKunjungan = models.DateOnly{Time: tgl}
+		if noReg.Valid { a.NoRegistrasi = &noReg.String }
+		if layananNama.Valid { a.LayananNama = &layananNama.String }
+		if layananID.Valid { a.LayananID = &layananID.String }
+		if jamJanji.Valid { a.JamJanji = &jamJanji.String }
+		if jamHadir.Valid { a.JamHadir = &jamHadir.String }
 		if prioritasAlasan.Valid { a.PrioritasAlasan = &prioritasAlasan.String }
+		if catPasien.Valid { a.CatatanPasien = &catPasien.String }
+		if alasanBatal.Valid { a.AlasanBatal = &alasanBatal.String }
+		if dibatalkanOleh.Valid { a.DibatalkanOleh = &dibatalkanOleh.String }
+		if catBidan.Valid { a.CatatanBidan = &catBidan.String }
+		if waktuSel.Valid { a.WaktuSelesai = &waktuSel.String }
 		if isCalled.Valid { a.IsCalled = isCalled.Bool }
 		if waktuPanggil.Valid { a.WaktuPanggil = &waktuPanggil.Time }
 		if panggilanKe.Valid { a.PanggilanKe = int(panggilanKe.Int32) }
@@ -79,22 +102,41 @@ func (r *AntrianRepository) FindByPasienID(ctx context.Context, pasienID, limit,
 }
 
 func (r *AntrianRepository) FindByID(ctx context.Context, id int) (*models.Antrian, error) {
+	return r.findByIDQuery(ctx, r.db.QueryRowContext, id)
+}
+
+func (r *AntrianRepository) FindByIDTx(ctx context.Context, tx *sql.Tx, id int) (*models.Antrian, error) {
+	if tx == nil {
+		return r.FindByID(ctx, id)
+	}
+	return r.findByIDQuery(ctx, tx.QueryRowContext, id)
+}
+
+func (r *AntrianRepository) findByIDQuery(ctx context.Context, queryRow func(context.Context, string, ...interface{}) *sql.Row, id int) (*models.Antrian, error) {
 	a := &models.Antrian{}
 	var tgl time.Time
-	var golDarah, alamat, noWa, jenisKelamin, noRM, nik, katPasien, ruangPanggil, prioritasAlasan, riwayatAlergi sql.NullString
+	var noReg, layananNama, layananID, jamJanji, jamHadir, catPasien, alasanBatal, dibatalkanOleh, catBidan, waktuSel sql.NullString
+	var golDarah, alamat, noWa, email, namaSuami, jenisKelamin, noRM, nik, katPasien, ruangPanggil, prioritasAlasan, riwayatAlergi sql.NullString
 	var isHamil, isCalled sql.NullBool
 	var waktuPanggil sql.NullTime
 	var panggilanKe sql.NullInt32
-	err := r.db.QueryRowContext(ctx,
-		`SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.keluhan, a.status,
-		        a.is_cito, a.prioritas_alasan, a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
-		        p.nama_lengkap, p.no_rm, p.nik, p.kategori_pasien, p.golongan_darah, p.riwayat_alergi, p.alamat, p.no_wa, p.jenis_kelamin,
+	err := queryRow(ctx,
+		`SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.no_registrasi, a.layanan_nama, a.layanan_id,
+		        a.jam_janji, a.jam_hadir, COALESCE(a.status_kedatangan, 'hadir'), a.keluhan, a.status,
+		        a.is_cito, a.prioritas_alasan, a.catatan_pasien, a.alasan_batal, a.dibatalkan_oleh, a.catatan_bidan, a.waktu_selesai,
+		        a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
+		        p.nama_lengkap, p.no_rm, p.nik, p.kategori_pasien, p.golongan_darah, p.riwayat_alergi, p.alamat, p.no_wa, COALESCE(u.email,''), p.nama_suami, p.jenis_kelamin,
 		        TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.is_hamil
-		 FROM antrian a JOIN pasien p ON p.id=a.pasien_id WHERE a.id=?`, id,
-	).Scan(&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &a.Keluhan, &a.Status,
-		&a.IsCito, &prioritasAlasan, &isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt,
-		&a.NamaPasien, &noRM, &nik, &katPasien, &golDarah, &riwayatAlergi, &alamat, &noWa, &jenisKelamin, &a.Umur, &isHamil)
-	
+		 FROM antrian a
+		 JOIN pasien p ON p.id=a.pasien_id
+		 LEFT JOIN users u ON u.id=p.user_id
+		 WHERE a.id=?`, id,
+	).Scan(&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &noReg, &layananNama, &layananID,
+		&jamJanji, &jamHadir, &a.StatusKedatangan, &a.Keluhan, &a.Status,
+		&a.IsCito, &prioritasAlasan, &catPasien, &alasanBatal, &dibatalkanOleh, &catBidan, &waktuSel,
+		&isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt,
+		&a.NamaPasien, &noRM, &nik, &katPasien, &golDarah, &riwayatAlergi, &alamat, &noWa, &email, &namaSuami, &jenisKelamin, &a.Umur, &isHamil)
+
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -102,6 +144,16 @@ func (r *AntrianRepository) FindByID(ctx context.Context, id int) (*models.Antri
 		return nil, err
 	}
 	a.TanggalKunjungan = models.DateOnly{Time: tgl}
+	if noReg.Valid { a.NoRegistrasi = &noReg.String }
+	if layananNama.Valid { a.LayananNama = &layananNama.String }
+	if layananID.Valid { a.LayananID = &layananID.String }
+	if jamJanji.Valid { a.JamJanji = &jamJanji.String }
+	if jamHadir.Valid { a.JamHadir = &jamHadir.String }
+	if catPasien.Valid { a.CatatanPasien = &catPasien.String }
+	if alasanBatal.Valid { a.AlasanBatal = &alasanBatal.String }
+	if dibatalkanOleh.Valid { a.DibatalkanOleh = &dibatalkanOleh.String }
+	if catBidan.Valid { a.CatatanBidan = &catBidan.String }
+	if waktuSel.Valid { a.WaktuSelesai = &waktuSel.String }
 	if prioritasAlasan.Valid { a.PrioritasAlasan = &prioritasAlasan.String }
 	if isCalled.Valid { a.IsCalled = isCalled.Bool }
 	if waktuPanggil.Valid { a.WaktuPanggil = &waktuPanggil.Time }
@@ -111,9 +163,11 @@ func (r *AntrianRepository) FindByID(ctx context.Context, id int) (*models.Antri
 	if nik.Valid { a.NIK = nik.String }
 	if katPasien.Valid { a.KategoriPasien = katPasien.String } else { a.KategoriPasien = "umum" }
 	if golDarah.Valid { a.GolonganDarah = golDarah.String }
-	if riwayatAlergi.Valid { a.RiwayatAlergi = riwayatAlergi.String } else { a.RiwayatAlergi = "Tidak ada" }
+	if riwayatAlergi.Valid { a.RiwayatAlergi = riwayatAlergi.String } else { a.RiwayatAlergi = "Tidak Ada Alergi" }
 	if alamat.Valid { a.Alamat = alamat.String }
 	if noWa.Valid { a.NoWa = noWa.String }
+	if email.Valid { a.Email = email.String }
+	if namaSuami.Valid { a.NamaSuami = namaSuami.String }
 	if jenisKelamin.Valid { a.JenisKelamin = jenisKelamin.String }
 	if isHamil.Valid { a.IsHamil = isHamil.Bool }
 	return a, nil
@@ -129,19 +183,21 @@ func (r *AntrianRepository) FindByDateAndStatus(ctx context.Context, dateStr str
 
 	var query string
 	var args []interface{}
+	baseCols := `SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.no_registrasi, a.layanan_nama, a.layanan_id,
+		         a.jam_janji, a.jam_hadir, COALESCE(a.status_kedatangan, 'hadir'), a.keluhan, a.status,
+		         a.is_cito, a.prioritas_alasan, a.catatan_pasien, a.waktu_selesai,
+		         a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
+		         p.nama_lengkap, p.no_rm, p.nik, COALESCE(p.golongan_darah, ''), TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.riwayat_alergi,
+		         p.no_wa, COALESCE(u.email, ''), COALESCE(p.nama_suami, '')
+		         FROM antrian a
+		         JOIN pasien p ON p.id=a.pasien_id
+		         LEFT JOIN users u ON u.id=p.user_id`
+
 	if status != "" {
-		query = `SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.keluhan, a.status,
-		         a.is_cito, a.prioritas_alasan, a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
-		         p.nama_lengkap, p.no_rm, TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.riwayat_alergi
-		         FROM antrian a JOIN pasien p ON p.id=a.pasien_id
-		         WHERE a.tanggal_kunjungan=? AND a.status=? ORDER BY a.is_cito DESC, a.no_antrian ASC LIMIT ? OFFSET ?`
+		query = baseCols + ` WHERE a.tanggal_kunjungan=? AND a.status=? ORDER BY a.is_cito DESC, a.no_antrian ASC LIMIT ? OFFSET ?`
 		args = []interface{}{dateStr, status, limit, offset}
 	} else {
-		query = `SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.keluhan, a.status,
-		         a.is_cito, a.prioritas_alasan, a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
-		         p.nama_lengkap, p.no_rm, TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.riwayat_alergi
-		         FROM antrian a JOIN pasien p ON p.id=a.pasien_id
-		         WHERE a.tanggal_kunjungan=? ORDER BY a.is_cito DESC, a.no_antrian ASC LIMIT ? OFFSET ?`
+		query = baseCols + ` WHERE a.tanggal_kunjungan=? ORDER BY a.is_cito DESC, a.no_antrian ASC LIMIT ? OFFSET ?`
 		args = []interface{}{dateStr, limit, offset}
 	}
 
@@ -158,18 +214,29 @@ func (r *AntrianRepository) FindByDateAndStatus(ctx context.Context, dateStr str
 		var isCalled sql.NullBool
 		var waktuPanggil sql.NullTime
 		var panggilanKe sql.NullInt32
-		var ruangPanggil, noRM, prioritasAlasan, riwayatAlergi sql.NullString
-		rows.Scan(&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &a.Keluhan, &a.Status,
-			&a.IsCito, &prioritasAlasan, &isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt,
-			&a.NamaPasien, &noRM, &a.Umur, &riwayatAlergi)
+		var noReg, layananNama, layananID, jamJanji, jamHadir, catPasien, waktuSel, ruangPanggil, noRM, nik, golDarah, prioritasAlasan, riwayatAlergi sql.NullString
+		rows.Scan(&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &noReg, &layananNama, &layananID,
+			&jamJanji, &jamHadir, &a.StatusKedatangan, &a.Keluhan, &a.Status,
+			&a.IsCito, &prioritasAlasan, &catPasien, &waktuSel,
+			&isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt,
+			&a.NamaPasien, &noRM, &nik, &golDarah, &a.Umur, &riwayatAlergi, &a.NoWa, &a.Email, &a.NamaSuami)
 		a.TanggalKunjungan = models.DateOnly{Time: tgl}
+		if noReg.Valid { a.NoRegistrasi = &noReg.String }
+		if layananNama.Valid { a.LayananNama = &layananNama.String }
+		if layananID.Valid { a.LayananID = &layananID.String }
+		if jamJanji.Valid { a.JamJanji = &jamJanji.String }
+		if jamHadir.Valid { a.JamHadir = &jamHadir.String }
+		if catPasien.Valid { a.CatatanPasien = &catPasien.String }
+		if waktuSel.Valid { a.WaktuSelesai = &waktuSel.String }
 		if prioritasAlasan.Valid { a.PrioritasAlasan = &prioritasAlasan.String }
 		if isCalled.Valid { a.IsCalled = isCalled.Bool }
 		if waktuPanggil.Valid { a.WaktuPanggil = &waktuPanggil.Time }
 		if panggilanKe.Valid { a.PanggilanKe = int(panggilanKe.Int32) }
 		if ruangPanggil.Valid { a.RuangPanggil = ruangPanggil.String } else { a.RuangPanggil = "Ruang Periksa Bidan" }
 		if noRM.Valid { a.NoRM = noRM.String }
-		if riwayatAlergi.Valid { a.RiwayatAlergi = riwayatAlergi.String } else { a.RiwayatAlergi = "Tidak ada" }
+		if nik.Valid { a.NIK = nik.String }
+		if golDarah.Valid { a.GolonganDarah = golDarah.String }
+		if riwayatAlergi.Valid { a.RiwayatAlergi = riwayatAlergi.String } else { a.RiwayatAlergi = "Tidak Ada Alergi" }
 		list = append(list, a)
 	}
 	if err := rows.Err(); err != nil {
@@ -178,9 +245,120 @@ func (r *AntrianRepository) FindByDateAndStatus(ctx context.Context, dateStr str
 	return list, total, nil
 }
 
+func (r *AntrianRepository) UpdateVisitMeta(ctx context.Context, id int, noRegistrasi, layananNama, layananID, jamJanji, jamHadir, statusKedatangan, catatanPasien string) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE antrian SET
+			no_registrasi = COALESCE(NULLIF(?, ''), no_registrasi),
+			layanan_nama = COALESCE(NULLIF(?, ''), layanan_nama),
+			layanan_id = COALESCE(NULLIF(?, ''), layanan_id),
+			jam_janji = COALESCE(NULLIF(?, ''), jam_janji),
+			jam_hadir = COALESCE(NULLIF(?, ''), jam_hadir),
+			status_kedatangan = COALESCE(NULLIF(?, ''), status_kedatangan),
+			catatan_pasien = COALESCE(NULLIF(?, ''), catatan_pasien)
+		WHERE id = ?
+	`, noRegistrasi, layananNama, layananID, jamJanji, jamHadir, statusKedatangan, catatanPasien, id)
+	return err
+}
+
+func (r *AntrianRepository) CountActiveByDate(ctx context.Context, dateStr string) (int, error) {
+	var count int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM antrian WHERE tanggal_kunjungan = ? AND status != 'batal'`, dateStr).Scan(&count)
+	return count, err
+}
+
 func (r *AntrianRepository) UpdateStatus(ctx context.Context, id int, status string) error {
+	if status == "selesai" {
+		loc, _ := time.LoadLocation("Asia/Jakarta")
+		waktuSelesai := time.Now().In(loc).Format("15:04") + " WIB"
+		_, err := r.db.ExecContext(ctx, `UPDATE antrian SET status=?, waktu_selesai=? WHERE id=?`, status, waktuSelesai, id)
+		return err
+	}
 	_, err := r.db.ExecContext(ctx, `UPDATE antrian SET status=? WHERE id=?`, status, id)
 	return err
+}
+
+func (r *AntrianRepository) UpdateStatusWithNote(ctx context.Context, id int, status, catatanBidan string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE antrian SET status=?, catatan_bidan=COALESCE(NULLIF(?, ''), catatan_bidan) WHERE id=?`, status, catatanBidan, id)
+	return err
+}
+
+func (r *AntrianRepository) CancelWithReason(ctx context.Context, id int, reason, cancelledBy string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE antrian SET status='batal', alasan_batal=?, dibatalkan_oleh=? WHERE id=?`,
+		reason, cancelledBy, id,
+	)
+	return err
+}
+
+func (r *AntrianRepository) FindAllBidan(ctx context.Context, statusFilter string, search string, limit, offset int) ([]models.Antrian, int, error) {
+	statusFilter = strings.TrimSpace(statusFilter)
+	search = strings.TrimSpace(search)
+	var total int
+	r.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM antrian a JOIN pasien p ON p.id=a.pasien_id
+		WHERE (? = '' OR ? = 'semua' OR a.status = ?)
+		  AND (? = '' OR p.nama_lengkap LIKE CONCAT('%', ?, '%') OR a.no_antrian LIKE CONCAT(?, '%') OR p.no_rm LIKE CONCAT(?, '%'))
+	`, statusFilter, statusFilter, statusFilter, search, search, search, search).Scan(&total)
+
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT a.id, a.pasien_id, a.tanggal_kunjungan, a.no_antrian, a.no_registrasi, a.layanan_nama, a.layanan_id,
+		       a.jam_janji, a.jam_hadir, COALESCE(a.status_kedatangan, 'belum'), a.keluhan, a.status,
+		       a.is_cito, a.prioritas_alasan, a.catatan_pasien, a.alasan_batal, a.dibatalkan_oleh, a.catatan_bidan, a.waktu_selesai,
+		       a.is_called, a.waktu_panggil, a.panggilan_ke, a.ruang_panggil, a.created_at, a.updated_at,
+		       p.nama_lengkap, p.no_rm, p.nik, p.no_wa, COALESCE(u.email, ''), COALESCE(p.golongan_darah, ''), TIMESTAMPDIFF(YEAR, p.tanggal_lahir, CURDATE()) as umur, p.riwayat_alergi
+		FROM antrian a
+		JOIN pasien p ON p.id = a.pasien_id
+		LEFT JOIN users u ON u.id = p.user_id
+		WHERE (? = '' OR ? = 'semua' OR a.status = ?)
+		  AND (? = '' OR p.nama_lengkap LIKE CONCAT('%', ?, '%') OR a.no_antrian LIKE CONCAT(?, '%') OR p.no_rm LIKE CONCAT(?, '%'))
+		ORDER BY a.tanggal_kunjungan DESC, a.created_at DESC
+		LIMIT ? OFFSET ?
+	`, statusFilter, statusFilter, statusFilter, search, search, search, search, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var list []models.Antrian
+	for rows.Next() {
+		a := models.Antrian{}
+		var tgl time.Time
+		var isCalled sql.NullBool
+		var waktuPanggil sql.NullTime
+		var panggilanKe sql.NullInt32
+		var noReg, layananNama, layananID, jamJanji, jamHadir, prioritas, catPasien, alasanBatal, dibatalkanOleh, catBidan, waktuSel, ruangPanggil, noRM, nik, golDarah, alergi sql.NullString
+		if err := rows.Scan(
+			&a.ID, &a.PasienID, &tgl, &a.NoAntrian, &noReg, &layananNama, &layananID,
+			&jamJanji, &jamHadir, &a.StatusKedatangan, &a.Keluhan, &a.Status,
+			&a.IsCito, &prioritas, &catPasien, &alasanBatal, &dibatalkanOleh, &catBidan, &waktuSel,
+			&isCalled, &waktuPanggil, &panggilanKe, &ruangPanggil, &a.CreatedAt, &a.UpdatedAt,
+			&a.NamaPasien, &noRM, &nik, &a.NoWa, &a.Email, &golDarah, &a.Umur, &alergi,
+		); err != nil {
+			return nil, 0, err
+		}
+		a.TanggalKunjungan = models.DateOnly{Time: tgl}
+		if noReg.Valid { a.NoRegistrasi = &noReg.String }
+		if layananNama.Valid { a.LayananNama = &layananNama.String }
+		if layananID.Valid { a.LayananID = &layananID.String }
+		if jamJanji.Valid { a.JamJanji = &jamJanji.String }
+		if jamHadir.Valid { a.JamHadir = &jamHadir.String }
+		if prioritas.Valid { a.PrioritasAlasan = &prioritas.String }
+		if catPasien.Valid { a.CatatanPasien = &catPasien.String }
+		if alasanBatal.Valid { a.AlasanBatal = &alasanBatal.String }
+		if dibatalkanOleh.Valid { a.DibatalkanOleh = &dibatalkanOleh.String }
+		if catBidan.Valid { a.CatatanBidan = &catBidan.String }
+		if waktuSel.Valid { a.WaktuSelesai = &waktuSel.String }
+		if isCalled.Valid { a.IsCalled = isCalled.Bool }
+		if waktuPanggil.Valid { a.WaktuPanggil = &waktuPanggil.Time }
+		if panggilanKe.Valid { a.PanggilanKe = int(panggilanKe.Int32) }
+		if ruangPanggil.Valid { a.RuangPanggil = ruangPanggil.String }
+		if noRM.Valid { a.NoRM = noRM.String }
+		if nik.Valid { a.NIK = nik.String }
+		if golDarah.Valid { a.GolonganDarah = golDarah.String }
+		if alergi.Valid { a.RiwayatAlergi = alergi.String } else { a.RiwayatAlergi = "Tidak Ada Alergi" }
+		list = append(list, a)
+	}
+	return list, total, rows.Err()
 }
 
 func (r *AntrianRepository) UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, status string) error {

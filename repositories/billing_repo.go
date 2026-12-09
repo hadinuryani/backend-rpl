@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/dto"
@@ -22,6 +23,7 @@ type BillingRepo interface {
 	GetTagihanByPasienID(ctx context.Context, pasienID int) ([]models.Tagihan, error)
 	GetAllTagihan(ctx context.Context, status string, search string, limit, offset int) ([]models.Tagihan, error)
 	UpdatePembayaranTx(ctx context.Context, tx *sql.Tx, id int, jumlahBayar, kembalian float64, metode, catatan string) error
+	MarkEmailSent(ctx context.Context, id int) error
 	GetRevenueStats(ctx context.Context) (*models.RevenueStats, error)
 }
 
@@ -34,11 +36,11 @@ func NewBillingRepository(db *sql.DB) BillingRepo {
 }
 
 func (r *billingRepository) GetTarifLayanan(ctx context.Context, aktifOnly bool) ([]models.TarifLayanan, error) {
-	query := `SELECT id, nama_layanan, kategori, biaya, deskripsi, is_aktif, created_at, updated_at FROM tarif_layanan`
+	query := `SELECT id, COALESCE(kode_tarif, CONCAT('TRF-', LPAD(id, 3, '0'))), nama_layanan, kategori, biaya, deskripsi, is_aktif, created_at, updated_at FROM tarif_layanan`
 	if aktifOnly {
 		query += ` WHERE is_aktif = 1`
 	}
-	query += ` ORDER BY kategori ASC, nama_layanan ASC`
+	query += ` ORDER BY id ASC`
 
 	rows, err := r.db.QueryContext(ctx, query)
 	if err != nil {
@@ -50,7 +52,7 @@ func (r *billingRepository) GetTarifLayanan(ctx context.Context, aktifOnly bool)
 	for rows.Next() {
 		var t models.TarifLayanan
 		var deskripsi sql.NullString
-		if err := rows.Scan(&t.ID, &t.NamaLayanan, &t.Kategori, &t.Biaya, &deskripsi, &t.IsAktif, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.KodeTarif, &t.NamaLayanan, &t.Kategori, &t.Biaya, &deskripsi, &t.IsAktif, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan tarif: %w", err)
 		}
 		if deskripsi.Valid {
@@ -58,16 +60,19 @@ func (r *billingRepository) GetTarifLayanan(ctx context.Context, aktifOnly bool)
 		}
 		result = append(result, t)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tarif: %w", err)
+	}
 	return result, nil
 }
 
 func (r *billingRepository) GetTarifLayananByID(ctx context.Context, id int) (*models.TarifLayanan, error) {
-	query := `SELECT id, nama_layanan, kategori, biaya, deskripsi, is_aktif, created_at, updated_at FROM tarif_layanan WHERE id = ?`
+	query := `SELECT id, COALESCE(kode_tarif, CONCAT('TRF-', LPAD(id, 3, '0'))), nama_layanan, kategori, biaya, deskripsi, is_aktif, created_at, updated_at FROM tarif_layanan WHERE id = ?`
 	row := r.db.QueryRowContext(ctx, query, id)
 
 	var t models.TarifLayanan
 	var deskripsi sql.NullString
-	if err := row.Scan(&t.ID, &t.NamaLayanan, &t.Kategori, &t.Biaya, &deskripsi, &t.IsAktif, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.KodeTarif, &t.NamaLayanan, &t.Kategori, &t.Biaya, &deskripsi, &t.IsAktif, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -80,14 +85,18 @@ func (r *billingRepository) GetTarifLayananByID(ctx context.Context, id int) (*m
 }
 
 func (r *billingRepository) CreateTarifLayanan(ctx context.Context, t models.TarifLayanan) (int, error) {
-	query := `INSERT INTO tarif_layanan (nama_layanan, kategori, biaya, deskripsi, is_aktif) VALUES (?, ?, ?, ?, 1)`
-	res, err := r.db.ExecContext(ctx, query, t.NamaLayanan, t.Kategori, t.Biaya, t.Deskripsi)
+	query := `INSERT INTO tarif_layanan (kode_tarif, nama_layanan, kategori, biaya, deskripsi, is_aktif) VALUES (?, ?, ?, ?, ?, 1)`
+	res, err := r.db.ExecContext(ctx, query, t.KodeTarif, t.NamaLayanan, t.Kategori, t.Biaya, t.Deskripsi)
 	if err != nil {
 		return 0, fmt.Errorf("insert tarif: %w", err)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, err
+	}
+	if t.KodeTarif == "" {
+		kode := fmt.Sprintf("TRF-%03d", id)
+		_, _ = r.db.ExecContext(ctx, `UPDATE tarif_layanan SET kode_tarif = ? WHERE id = ?`, kode, id)
 	}
 	return int(id), nil
 }
@@ -143,16 +152,16 @@ func (r *billingRepository) DeleteTarifLayanan(ctx context.Context, id int) erro
 func (r *billingRepository) CreateTagihanTx(ctx context.Context, tx *sql.Tx, tagihan models.Tagihan, items []models.TagihanItem) (int, error) {
 	insertTagihan := `
 		INSERT INTO tagihan (
-			no_invoice, antrian_id, pasien_id, rekam_medis_id,
+			no_invoice, no_kwitansi, antrian_id, pasien_id, rekam_medis_id, layanan_nama,
 			total_layanan, total_obat, total_tagihan, jumlah_bayar, kembalian,
-			metode_pembayaran, status_pembayaran, catatan
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			metode_pembayaran, status_pembayaran, dibayar_pada, waktu_bayar, email_terkirim, catatan
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	res, err := tx.ExecContext(ctx, insertTagihan,
-		tagihan.NoInvoice, tagihan.AntrianID, tagihan.PasienID, tagihan.RekamMedisID,
+		tagihan.NoInvoice, tagihan.NoKwitansi, tagihan.AntrianID, tagihan.PasienID, tagihan.RekamMedisID, tagihan.LayananNama,
 		tagihan.TotalLayanan, tagihan.TotalObat, tagihan.TotalTagihan,
 		tagihan.JumlahBayar, tagihan.Kembalian,
-		tagihan.MetodePembayaran, tagihan.StatusPembayaran, tagihan.Catatan,
+		tagihan.MetodePembayaran, tagihan.StatusPembayaran, tagihan.DibayarPada, tagihan.WaktuBayar, tagihan.EmailTerkirim, tagihan.Catatan,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert tagihan: %w", err)
@@ -179,17 +188,46 @@ func (r *billingRepository) CreateTagihanTx(ctx context.Context, tx *sql.Tx, tag
 	return int(tagihanID), nil
 }
 
+func (r *billingRepository) fetchTagihanItems(ctx context.Context, tagihanID int) []models.TagihanItem {
+	itemQuery := `
+		SELECT id, tagihan_id, jenis_item, item_id, nama_item, jumlah, harga_satuan, subtotal
+		FROM tagihan_item
+		WHERE tagihan_id = ?
+		ORDER BY id ASC
+	`
+	iRows, err := r.db.QueryContext(ctx, itemQuery, tagihanID)
+	if err != nil {
+		return nil
+	}
+	defer iRows.Close()
+
+	var items []models.TagihanItem
+	for iRows.Next() {
+		var it models.TagihanItem
+		var itemID sql.NullInt64
+		if err := iRows.Scan(&it.ID, &it.TagihanID, &it.JenisItem, &itemID, &it.NamaItem, &it.Jumlah, &it.HargaSatuan, &it.Subtotal); err == nil {
+			if itemID.Valid {
+				iid := int(itemID.Int64)
+				it.ItemID = &iid
+			}
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
 func (r *billingRepository) GetTagihanByID(ctx context.Context, id int) (*models.Tagihan, error) {
 	query := `
 		SELECT 
-			t.id, t.no_invoice, t.antrian_id, t.pasien_id, t.rekam_medis_id,
+			t.id, t.no_invoice, t.no_kwitansi, t.antrian_id, t.pasien_id, t.rekam_medis_id, t.layanan_nama,
 			t.total_layanan, t.total_obat, t.total_tagihan, t.jumlah_bayar, t.kembalian,
-			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.catatan,
+			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.waktu_bayar, COALESCE(t.email_terkirim, 0), t.catatan,
 			t.created_at, t.updated_at,
-			p.nama_lengkap AS nama_pasien, p.no_wa,
+			p.nama_lengkap AS nama_pasien, COALESCE(p.no_rm, ''), COALESCE(u.email, ''), p.no_wa,
 			COALESCE(a.no_antrian, '-') AS no_antrian
 		FROM tagihan t
 		JOIN pasien p ON t.pasien_id = p.id
+		LEFT JOIN users u ON p.user_id = u.id
 		LEFT JOIN antrian a ON t.antrian_id = a.id
 		WHERE t.id = ?
 	`
@@ -197,15 +235,15 @@ func (r *billingRepository) GetTagihanByID(ctx context.Context, id int) (*models
 
 	var t models.Tagihan
 	var dibayarPada sql.NullTime
-	var catatan sql.NullString
+	var noKwitansi, layananNama, waktuBayar, catatan sql.NullString
 	var antrianID, rmID sql.NullInt64
 
 	err := row.Scan(
-		&t.ID, &t.NoInvoice, &antrianID, &t.PasienID, &rmID,
+		&t.ID, &t.NoInvoice, &noKwitansi, &antrianID, &t.PasienID, &rmID, &layananNama,
 		&t.TotalLayanan, &t.TotalObat, &t.TotalTagihan, &t.JumlahBayar, &t.Kembalian,
-		&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &catatan,
+		&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &waktuBayar, &t.EmailTerkirim, &catatan,
 		&t.CreatedAt, &t.UpdatedAt,
-		&t.NamaPasien, &t.NoWA, &t.NoAntrian,
+		&t.NamaPasien, &t.NoRM, &t.Email, &t.NoWA, &t.NoAntrian,
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -214,58 +252,30 @@ func (r *billingRepository) GetTagihanByID(ctx context.Context, id int) (*models
 		return nil, fmt.Errorf("query tagihan by id: %w", err)
 	}
 
-	if antrianID.Valid {
-		aid := int(antrianID.Int64)
-		t.AntrianID = &aid
-	}
-	if rmID.Valid {
-		rid := int(rmID.Int64)
-		t.RekamMedisID = &rid
-	}
-	if dibayarPada.Valid {
-		t.DibayarPada = &dibayarPada.Time
-	}
-	if catatan.Valid {
-		t.Catatan = &catatan.String
-	}
+	if noKwitansi.Valid { t.NoKwitansi = &noKwitansi.String }
+	if layananNama.Valid { t.LayananNama = &layananNama.String }
+	if antrianID.Valid { aid := int(antrianID.Int64); t.AntrianID = &aid }
+	if rmID.Valid { rid := int(rmID.Int64); t.RekamMedisID = &rid }
+	if dibayarPada.Valid { t.DibayarPada = &dibayarPada.Time }
+	if waktuBayar.Valid { t.WaktuBayar = &waktuBayar.String }
+	if catatan.Valid { t.Catatan = &catatan.String }
 
-	// Fetch items
-	itemQuery := `
-		SELECT id, tagihan_id, jenis_item, item_id, nama_item, jumlah, harga_satuan, subtotal
-		FROM tagihan_item
-		WHERE tagihan_id = ?
-		ORDER BY id ASC
-	`
-	iRows, err := r.db.QueryContext(ctx, itemQuery, t.ID)
-	if err == nil {
-		defer iRows.Close()
-		for iRows.Next() {
-			var it models.TagihanItem
-			var itemID sql.NullInt64
-			if err := iRows.Scan(&it.ID, &it.TagihanID, &it.JenisItem, &itemID, &it.NamaItem, &it.Jumlah, &it.HargaSatuan, &it.Subtotal); err == nil {
-				if itemID.Valid {
-					iid := int(itemID.Int64)
-					it.ItemID = &iid
-				}
-				t.Items = append(t.Items, it)
-			}
-		}
-	}
-
+	t.Items = r.fetchTagihanItems(ctx, t.ID)
 	return &t, nil
 }
 
 func (r *billingRepository) GetTagihanByPasienID(ctx context.Context, pasienID int) ([]models.Tagihan, error) {
 	query := `
 		SELECT 
-			t.id, t.no_invoice, t.antrian_id, t.pasien_id, t.rekam_medis_id,
+			t.id, t.no_invoice, t.no_kwitansi, t.antrian_id, t.pasien_id, t.rekam_medis_id, t.layanan_nama,
 			t.total_layanan, t.total_obat, t.total_tagihan, t.jumlah_bayar, t.kembalian,
-			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.catatan,
+			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.waktu_bayar, COALESCE(t.email_terkirim, 0), t.catatan,
 			t.created_at, t.updated_at,
-			p.nama_lengkap AS nama_pasien, p.no_wa,
+			p.nama_lengkap AS nama_pasien, COALESCE(p.no_rm, ''), COALESCE(u.email, ''), p.no_wa,
 			COALESCE(a.no_antrian, '-') AS no_antrian
 		FROM tagihan t
 		JOIN pasien p ON t.pasien_id = p.id
+		LEFT JOIN users u ON p.user_id = u.id
 		LEFT JOIN antrian a ON t.antrian_id = a.id
 		WHERE t.pasien_id = ?
 		ORDER BY t.created_at DESC
@@ -280,50 +290,52 @@ func (r *billingRepository) GetTagihanByPasienID(ctx context.Context, pasienID i
 	for rows.Next() {
 		var t models.Tagihan
 		var dibayarPada sql.NullTime
-		var catatan sql.NullString
+		var noKwitansi, layananNama, waktuBayar, catatan sql.NullString
 		var antrianID, rmID sql.NullInt64
 
 		if err := rows.Scan(
-			&t.ID, &t.NoInvoice, &antrianID, &t.PasienID, &rmID,
+			&t.ID, &t.NoInvoice, &noKwitansi, &antrianID, &t.PasienID, &rmID, &layananNama,
 			&t.TotalLayanan, &t.TotalObat, &t.TotalTagihan, &t.JumlahBayar, &t.Kembalian,
-			&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &catatan,
+			&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &waktuBayar, &t.EmailTerkirim, &catatan,
 			&t.CreatedAt, &t.UpdatedAt,
-			&t.NamaPasien, &t.NoWA, &t.NoAntrian,
+			&t.NamaPasien, &t.NoRM, &t.Email, &t.NoWA, &t.NoAntrian,
 		); err != nil {
 			return nil, fmt.Errorf("scan tagihan pasien: %w", err)
 		}
 
-		if antrianID.Valid {
-			aid := int(antrianID.Int64)
-			t.AntrianID = &aid
-		}
-		if rmID.Valid {
-			rid := int(rmID.Int64)
-			t.RekamMedisID = &rid
-		}
-		if dibayarPada.Valid {
-			t.DibayarPada = &dibayarPada.Time
-		}
-		if catatan.Valid {
-			t.Catatan = &catatan.String
-		}
+		if noKwitansi.Valid { t.NoKwitansi = &noKwitansi.String }
+		if layananNama.Valid { t.LayananNama = &layananNama.String }
+		if antrianID.Valid { aid := int(antrianID.Int64); t.AntrianID = &aid }
+		if rmID.Valid { rid := int(rmID.Int64); t.RekamMedisID = &rid }
+		if dibayarPada.Valid { t.DibayarPada = &dibayarPada.Time }
+		if waktuBayar.Valid { t.WaktuBayar = &waktuBayar.String }
+		if catatan.Valid { t.Catatan = &catatan.String }
 		result = append(result, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tagihan by pasien: %w", err)
+	}
+	for i := range result {
+		result[i].Items = r.fetchTagihanItems(ctx, result[i].ID)
 	}
 
 	return result, nil
 }
 
 func (r *billingRepository) GetAllTagihan(ctx context.Context, status string, search string, limit, offset int) ([]models.Tagihan, error) {
+	status = strings.TrimSpace(status)
+	search = strings.TrimSpace(search)
 	query := `
 		SELECT 
-			t.id, t.no_invoice, t.antrian_id, t.pasien_id, t.rekam_medis_id,
+			t.id, t.no_invoice, t.no_kwitansi, t.antrian_id, t.pasien_id, t.rekam_medis_id, t.layanan_nama,
 			t.total_layanan, t.total_obat, t.total_tagihan, t.jumlah_bayar, t.kembalian,
-			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.catatan,
+			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.waktu_bayar, COALESCE(t.email_terkirim, 0), t.catatan,
 			t.created_at, t.updated_at,
-			p.nama_lengkap AS nama_pasien, p.no_wa,
+			p.nama_lengkap AS nama_pasien, COALESCE(p.no_rm, ''), COALESCE(u.email, ''), p.no_wa,
 			COALESCE(a.no_antrian, '-') AS no_antrian
 		FROM tagihan t
 		JOIN pasien p ON t.pasien_id = p.id
+		LEFT JOIN users u ON p.user_id = u.id
 		LEFT JOIN antrian a ON t.antrian_id = a.id
 		WHERE 1=1
 	`
@@ -334,9 +346,10 @@ func (r *billingRepository) GetAllTagihan(ctx context.Context, status string, se
 		args = append(args, status)
 	}
 	if search != "" {
-		query += " AND (p.nama_lengkap LIKE ? OR t.no_invoice LIKE ?)"
-		like := "%" + search + "%"
-		args = append(args, like, like)
+		query += " AND (p.nama_lengkap LIKE ? OR t.no_invoice LIKE ? OR t.no_kwitansi LIKE ? OR p.no_rm LIKE ?)"
+		likeName := "%" + search + "%"
+		likePrefix := search + "%"
+		args = append(args, likeName, likePrefix, likePrefix, likePrefix)
 	}
 
 	query += " ORDER BY t.created_at DESC LIMIT ? OFFSET ?"
@@ -355,41 +368,43 @@ func (r *billingRepository) GetAllTagihan(ctx context.Context, status string, se
 	for rows.Next() {
 		var t models.Tagihan
 		var dibayarPada sql.NullTime
-		var catatan sql.NullString
+		var noKwitansi, layananNama, waktuBayar, catatan sql.NullString
 		var antrianID, rmID sql.NullInt64
 
 		if err := rows.Scan(
-			&t.ID, &t.NoInvoice, &antrianID, &t.PasienID, &rmID,
+			&t.ID, &t.NoInvoice, &noKwitansi, &antrianID, &t.PasienID, &rmID, &layananNama,
 			&t.TotalLayanan, &t.TotalObat, &t.TotalTagihan, &t.JumlahBayar, &t.Kembalian,
-			&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &catatan,
+			&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &waktuBayar, &t.EmailTerkirim, &catatan,
 			&t.CreatedAt, &t.UpdatedAt,
-			&t.NamaPasien, &t.NoWA, &t.NoAntrian,
+			&t.NamaPasien, &t.NoRM, &t.Email, &t.NoWA, &t.NoAntrian,
 		); err != nil {
 			return nil, fmt.Errorf("scan tagihan: %w", err)
 		}
 
-		if antrianID.Valid {
-			aid := int(antrianID.Int64)
-			t.AntrianID = &aid
-		}
-		if rmID.Valid {
-			rid := int(rmID.Int64)
-			t.RekamMedisID = &rid
-		}
-		if dibayarPada.Valid {
-			t.DibayarPada = &dibayarPada.Time
-		}
-		if catatan.Valid {
-			t.Catatan = &catatan.String
-		}
+		if noKwitansi.Valid { t.NoKwitansi = &noKwitansi.String }
+		if layananNama.Valid { t.LayananNama = &layananNama.String }
+		if antrianID.Valid { aid := int(antrianID.Int64); t.AntrianID = &aid }
+		if rmID.Valid { rid := int(rmID.Int64); t.RekamMedisID = &rid }
+		if dibayarPada.Valid { t.DibayarPada = &dibayarPada.Time }
+		if waktuBayar.Valid { t.WaktuBayar = &waktuBayar.String }
+		if catatan.Valid { t.Catatan = &catatan.String }
 		result = append(result, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate all tagihan: %w", err)
+	}
+	for i := range result {
+		result[i].Items = r.fetchTagihanItems(ctx, result[i].ID)
 	}
 
 	return result, nil
 }
 
 func (r *billingRepository) UpdatePembayaranTx(ctx context.Context, tx *sql.Tx, id int, jumlahBayar, kembalian float64, metode, catatan string) error {
-	now := time.Now()
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	now := time.Now().In(loc)
+	waktuBayar := now.Format("15:04") + " WIB"
+	noKwitansi := fmt.Sprintf("KW-%d-%04d", now.Year(), id)
 	query := `
 		UPDATE tagihan 
 		SET status_pembayaran = 'lunas',
@@ -397,36 +412,59 @@ func (r *billingRepository) UpdatePembayaranTx(ctx context.Context, tx *sql.Tx, 
 		    kembalian = ?,
 		    metode_pembayaran = ?,
 		    dibayar_pada = ?,
+		    waktu_bayar = COALESCE(waktu_bayar, ?),
+		    no_kwitansi = COALESCE(no_kwitansi, ?),
 		    catatan = COALESCE(NULLIF(?, ''), catatan)
-		WHERE id = ?
+		WHERE id = ? AND status_pembayaran != 'lunas'
 	`
+	var res sql.Result
 	var err error
 	if tx != nil {
-		_, err = tx.ExecContext(ctx, query, jumlahBayar, kembalian, metode, now, catatan, id)
+		res, err = tx.ExecContext(ctx, query, jumlahBayar, kembalian, metode, now, waktuBayar, noKwitansi, catatan, id)
 	} else {
-		_, err = r.db.ExecContext(ctx, query, jumlahBayar, kembalian, metode, now, catatan, id)
+		res, err = r.db.ExecContext(ctx, query, jumlahBayar, kembalian, metode, now, waktuBayar, noKwitansi, catatan, id)
 	}
+	if err != nil {
+		return err
+	}
+	if affected, affErr := res.RowsAffected(); affErr == nil && affected == 0 {
+		return fmt.Errorf("tagihan ini sudah lunas atau tidak ditemukan")
+	}
+	return nil
+}
+
+func (r *billingRepository) MarkEmailSent(ctx context.Context, id int) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE tagihan SET email_terkirim = 1 WHERE id = ?`, id)
 	return err
 }
 
 func (r *billingRepository) GetRevenueStats(ctx context.Context) (*models.RevenueStats, error) {
 	stats := &models.RevenueStats{}
 
-	// Hari ini
+	// Hari ini (SARGable range)
 	todayQuery := `
 		SELECT COALESCE(SUM(total_tagihan), 0)
 		FROM tagihan
-		WHERE status_pembayaran = 'lunas' AND DATE(dibayar_pada) = CURDATE()
+		WHERE status_pembayaran = 'lunas'
+		  AND dibayar_pada >= CURDATE()
+		  AND dibayar_pada < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
 	`
 	_ = r.db.QueryRowContext(ctx, todayQuery).Scan(&stats.PendapatanHariIni)
 
-	// Bulan ini
+	// Bulan ini (SARGable range)
 	monthQuery := `
 		SELECT COALESCE(SUM(total_tagihan), 0)
 		FROM tagihan
-		WHERE status_pembayaran = 'lunas' AND MONTH(dibayar_pada) = MONTH(CURDATE()) AND YEAR(dibayar_pada) = YEAR(CURDATE())
+		WHERE status_pembayaran = 'lunas'
+		  AND dibayar_pada >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+		  AND dibayar_pada < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)
 	`
 	_ = r.db.QueryRowContext(ctx, monthQuery).Scan(&stats.PendapatanBulanIni)
+
+	// Total semua pemasukan lunas & total pengeluaran
+	_ = r.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(total_tagihan), 0) FROM tagihan WHERE status_pembayaran = 'lunas'`).Scan(&stats.TotalPemasukan)
+	_ = r.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(nominal), 0) FROM pengeluaran_kas`).Scan(&stats.TotalPengeluaran)
+	stats.SaldoKasBersih = stats.TotalPemasukan - stats.TotalPengeluaran
 
 	// Counts
 	countsQuery := `

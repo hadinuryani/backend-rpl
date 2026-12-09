@@ -28,6 +28,9 @@ type PasienRepo interface {
 	FindByNoWa(ctx context.Context, noWa string) (*models.Pasien, error)
 	Update(ctx context.Context, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah *string) error
 	UpdateDetail(ctx context.Context, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah, nik, kategori, alergi *string) error
+	UpdateDetailTx(ctx context.Context, tx *sql.Tx, id int, nama string, tglLahir time.Time, jenisKelamin, alamat, noWa string, golDarah, nik, kategori, alergi *string) error
+	UpdateExtendedProfile(ctx context.Context, id int, kontakDaruratNama, kontakDaruratHp, namaSuami *string) error
+	UpdateExtendedProfileTx(ctx context.Context, tx *sql.Tx, id int, kontakDaruratNama, kontakDaruratHp, namaSuami *string) error
 	FindAll(ctx context.Context, search string, limit, offset int) ([]models.Pasien, int, error)
 	UpdateIsHamil(ctx context.Context, id int, isHamil bool) error
 	UpdateIsHamilTx(ctx context.Context, tx *sql.Tx, id int, isHamil bool) error
@@ -37,10 +40,16 @@ type PasienRepo interface {
 type AntrianRepo interface {
 	CountToday(ctx context.Context, dateStr string) (int, error)
 	Create(ctx context.Context, pasienID int, tanggal time.Time, noAntrian, keluhan string, isCito bool, prioritasAlasan *string) (*models.Antrian, error)
+	UpdateVisitMeta(ctx context.Context, id int, noRegistrasi, layananNama, layananID, jamJanji, jamHadir, statusKedatangan, catatanPasien string) error
 	FindByPasienID(ctx context.Context, pasienID, limit, offset int) ([]models.Antrian, int, error)
 	FindByID(ctx context.Context, id int) (*models.Antrian, error)
+	FindByIDTx(ctx context.Context, tx *sql.Tx, id int) (*models.Antrian, error)
 	FindByDateAndStatus(ctx context.Context, dateStr string, status string, limit, offset int) ([]models.Antrian, int, error)
+	FindAllBidan(ctx context.Context, statusFilter string, search string, limit, offset int) ([]models.Antrian, int, error)
+	CountActiveByDate(ctx context.Context, dateStr string) (int, error)
 	UpdateStatus(ctx context.Context, id int, status string) error
+	UpdateStatusWithNote(ctx context.Context, id int, status, catatanBidan string) error
+	CancelWithReason(ctx context.Context, id int, reason, cancelledBy string) error
 	UpdateStatusTx(ctx context.Context, tx *sql.Tx, id int, status string) error
 	Panggil(ctx context.Context, id int, ruang string) (*models.Antrian, error)
 	GetDisplayData(ctx context.Context, dateStr string) (currentCalled *models.Antrian, upcoming []models.Antrian, total, waiting, done int, err error)
@@ -57,6 +66,7 @@ type RekamMedisRepo interface {
 	}) (int, int, error)
 	CreateWithParamsTx(ctx context.Context, tx *sql.Tx, params CreateRekamMedisParams) (int, int, error)
 	FindByID(ctx context.Context, id int) (*models.RekamMedis, error)
+	FindAll(ctx context.Context, search, kategori string, limit, offset int) ([]models.RekamMedis, int, error)
 	FindByPasienID(ctx context.Context, pasienID, limit, offset int) ([]models.RekamMedis, int, error)
 	Update(ctx context.Context, id int, keluhanUtama string, tekananDarah *string, beratBadan, tinggiFundus *float64, kondisiJanin, catatan *string) error
 	FindResepByRekamMedisID(ctx context.Context, rmID int) (*models.Resep, error)
@@ -102,9 +112,11 @@ type InventoriRepo interface {
 	FindAllObat(ctx context.Context, search string, status string, limit, offset int) ([]models.Obat, int, error)
 	CreateObatWithInventori(ctx context.Context, nama, kategori, satuan string, stokMin, jumlahStok int, tanggalKadaluarsa *time.Time, batchNumber *string) (*models.Obat, error)
 	UpdateObat(ctx context.Context, id int, nama, kategori, satuan string, stokMin *int, jumlahStok *int, tglKadaluarsa *time.Time) error
+	UpdateObatMeta(ctx context.Context, id int, kodeObat, suhuSimpan *string, hargaBeli, hargaJual *float64) error
 	DeleteObat(ctx context.Context, id int) error
 	FindAllInventori(ctx context.Context, statusFilter string, limit, offset int) ([]models.Inventori, int, error)
 	StokMasuk(ctx context.Context, inventoriID, bidanID, jumlah int, keterangan *string, tanggalKadaluarsa *time.Time, batchNumber *string) error
+	StokMasukTx(ctx context.Context, tx *sql.Tx, inventoriID, bidanID, jumlah int, keterangan *string, tanggalKadaluarsa *time.Time, batchNumber *string) error
 	StokKeluar(ctx context.Context, inventoriID, bidanID, jumlah int, keterangan *string) error
 	GetRiwayat(ctx context.Context, limit, offset int) ([]models.RiwayatStok, int, error)
 	CountCritical(ctx context.Context) (int, error)
@@ -122,6 +134,8 @@ type KlinikRepo interface {
 // BidanRepo defines the contract for bidan (midwife) data access.
 type BidanRepo interface {
 	FindBidanIDByUserID(ctx context.Context, userID int) (int, error)
+	GetProfileByUserID(ctx context.Context, userID int) (*models.Bidan, error)
+	UpdateProfileByUserID(ctx context.Context, userID int, b models.Bidan) error
 }
 
 // PengaturanRepo defines the contract for application settings data access.

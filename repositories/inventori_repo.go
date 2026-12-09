@@ -71,18 +71,23 @@ func (r *InventoriRepository) CreateObatWithInventori(ctx context.Context, nama,
 		return nil, err
 	}
 
+	kode := fmt.Sprintf("OBT-%03d", id)
+	_, _ = tx.ExecContext(ctx, `UPDATE obat SET kode_obat = COALESCE(NULLIF(kode_obat,''), ?) WHERE id = ?`, kode, id)
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
 	o := &models.Obat{}
 	err = r.db.QueryRowContext(ctx,
-		`SELECT id, nama_obat, kategori, satuan, stok_minimum, created_at, updated_at FROM obat WHERE id=?`, id,
-	).Scan(&o.ID, &o.NamaObat, &o.Kategori, &o.Satuan, &o.StokMinimum, &o.CreatedAt, &o.UpdatedAt)
+		`SELECT id, COALESCE(kode_obat, CONCAT('OBT-', LPAD(id,3,'0'))), nama_obat, kategori, satuan, stok_minimum, harga_beli, harga_jual, COALESCE(suhu_simpan, 'Suhu Kamar (<25C)'), created_at, updated_at FROM obat WHERE id=?`, id,
+	).Scan(&o.ID, &o.KodeObat, &o.NamaObat, &o.Kategori, &o.Satuan, &o.StokMinimum, &o.HargaBeli, &o.HargaJual, &o.SuhuSimpan, &o.CreatedAt, &o.UpdatedAt)
 	return o, err
 }
 
 func (r *InventoriRepository) FindAllObat(ctx context.Context, search string, status string, limit, offset int) ([]models.Obat, int, error) {
+	search = strings.TrimSpace(search)
+	status = strings.TrimSpace(status)
 	var total int
 	countQ := `SELECT COUNT(*) FROM obat o LEFT JOIN inventori i ON i.obat_id = o.id`
 	var countArgs []interface{}
@@ -104,8 +109,10 @@ func (r *InventoriRepository) FindAllObat(ctx context.Context, search string, st
 	}
 	r.db.QueryRowContext(ctx, countQ, countArgs...).Scan(&total)
 
-	query := `SELECT o.id, o.nama_obat, o.kategori, o.satuan, o.stok_minimum, o.created_at, o.updated_at,
-	                 COALESCE(i.jumlah_stok, 0) as jumlah_stok, i.tanggal_kadaluarsa
+	query := `SELECT o.id, COALESCE(o.kode_obat, CONCAT('OBT-', LPAD(o.id,3,'0'))), o.nama_obat, o.kategori, o.satuan, o.stok_minimum,
+	                 COALESCE(o.harga_beli, 0), COALESCE(o.harga_jual, 0), COALESCE(o.suhu_simpan, 'Suhu Kamar (<25C)'),
+	                 o.created_at, o.updated_at,
+	                 COALESCE(i.jumlah_stok, 0) as jumlah_stok, i.tanggal_kadaluarsa, i.batch_number, COALESCE(i.status_stok, 'aman')
 	          FROM obat o
 	          LEFT JOIN inventori i ON i.obat_id = o.id`
 	var args []interface{}
@@ -130,9 +137,15 @@ func (r *InventoriRepository) FindAllObat(ctx context.Context, search string, st
 	for rows.Next() {
 		o := models.Obat{}
 		var tgl sql.NullTime
-		rows.Scan(&o.ID, &o.NamaObat, &o.Kategori, &o.Satuan, &o.StokMinimum, &o.CreatedAt, &o.UpdatedAt, &o.JumlahStok, &tgl)
+		var batch sql.NullString
+		rows.Scan(&o.ID, &o.KodeObat, &o.NamaObat, &o.Kategori, &o.Satuan, &o.StokMinimum,
+			&o.HargaBeli, &o.HargaJual, &o.SuhuSimpan, &o.CreatedAt, &o.UpdatedAt,
+			&o.JumlahStok, &tgl, &batch, &o.StatusStok)
 		if tgl.Valid {
 			o.TanggalKadaluarsa = &tgl.Time
+		}
+		if batch.Valid {
+			o.BatchNumber = &batch.String
 		}
 		o.BatasStokKritis = o.StokMinimum
 		list = append(list, o)
@@ -226,6 +239,18 @@ func (r *InventoriRepository) UpdateObat(ctx context.Context, id int, nama, kate
 	return tx.Commit()
 }
 
+func (r *InventoriRepository) UpdateObatMeta(ctx context.Context, id int, kodeObat, suhuSimpan *string, hargaBeli, hargaJual *float64) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE obat SET
+			kode_obat = COALESCE(NULLIF(?, ''), kode_obat),
+			suhu_simpan = COALESCE(NULLIF(?, ''), suhu_simpan),
+			harga_beli = COALESCE(?, harga_beli),
+			harga_jual = COALESCE(?, harga_jual)
+		WHERE id = ?
+	`, kodeObat, suhuSimpan, hargaBeli, hargaJual, id)
+	return err
+}
+
 func (r *InventoriRepository) DeleteObat(ctx context.Context, id int) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -313,10 +338,22 @@ func (r *InventoriRepository) StokMasuk(ctx context.Context, inventoriID, bidanI
 	}
 	defer tx.Rollback()
 
+	if err := r.StokMasukTx(ctx, tx, inventoriID, bidanID, jumlah, keterangan, tanggalKadaluarsa, batchNumber); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *InventoriRepository) StokMasukTx(ctx context.Context, tx *sql.Tx, inventoriID, bidanID, jumlah int, keterangan *string, tanggalKadaluarsa *time.Time, batchNumber *string) error {
+	var currentStok int
+	if err := tx.QueryRowContext(ctx, `SELECT jumlah_stok FROM inventori WHERE id = ? FOR UPDATE`, inventoriID).Scan(&currentStok); err != nil {
+		return fmt.Errorf("inventory not found: %w", err)
+	}
+
 	// Update inventory
 	updateQ := `UPDATE inventori SET jumlah_stok = jumlah_stok + ?`
 	args := []interface{}{jumlah}
-	
+
 	if tanggalKadaluarsa != nil {
 		updateQ += `, tanggal_kadaluarsa = ?`
 		args = append(args, tanggalKadaluarsa)
@@ -328,7 +365,7 @@ func (r *InventoriRepository) StokMasuk(ctx context.Context, inventoriID, bidanI
 	updateQ += ` WHERE id = ?`
 	args = append(args, inventoriID)
 
-	_, err = tx.ExecContext(ctx, updateQ, args...)
+	_, err := tx.ExecContext(ctx, updateQ, args...)
 	if err != nil {
 		return err
 	}
@@ -342,11 +379,7 @@ func (r *InventoriRepository) StokMasuk(ctx context.Context, inventoriID, bidanI
 	}
 
 	// Recalculate status
-	if err := r.recalcStatusTx(ctx, tx, inventoriID); err != nil {
-		return err
-	}
-
-	return tx.Commit()
+	return r.recalcStatusTx(ctx, tx, inventoriID)
 }
 
 func (r *InventoriRepository) StokKeluar(ctx context.Context, inventoriID, bidanID, jumlah int, keterangan *string) error {

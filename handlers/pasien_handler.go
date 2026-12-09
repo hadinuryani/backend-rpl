@@ -1,7 +1,7 @@
 package handlers
 
 import (
-	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/dto"
@@ -39,8 +39,19 @@ func (h *PasienHandler) UpdateProfile(c *gin.Context) {
 		utils.BadRequest(c, "Data tidak valid")
 		return
 	}
+	utils.TrimStrings(
+		&req.NamaLengkap, &req.NIK, &req.TanggalLahir, &req.JenisKelamin,
+		&req.KategoriPasien, &req.Alamat, &req.KontakDaruratNama,
+		&req.KontakDaruratHp, &req.NamaSuami, &req.NoWa,
+		&req.GolonganDarah, &req.RiwayatAlergi,
+	)
+	req.KategoriPasien = strings.ToLower(req.KategoriPasien)
 	if err := h.validate.Struct(req); err != nil {
 		utils.ValidationErrorResponse(c, "Validasi gagal", err.Error())
+		return
+	}
+	if req.NIK != "" && len(req.NIK) != 16 {
+		utils.BadRequest(c, "NIK harus berupa 16 digit")
 		return
 	}
 
@@ -59,10 +70,19 @@ func (h *PasienHandler) UpdateProfile(c *gin.Context) {
 			utils.BadRequest(c, "Format tanggal lahir tidak valid")
 			return
 		}
+		if t.After(time.Now()) {
+			utils.BadRequest(c, "Tanggal lahir tidak boleh di masa depan")
+			return
+		}
 		tglLahir = t
 	}
 	jk := pasien.JenisKelamin
-	if req.JenisKelamin != "" { jk = req.JenisKelamin }
+	if req.JenisKelamin != "" {
+		jk = strings.ToLower(strings.TrimSpace(req.JenisKelamin))
+		if jk != "laki-laki" {
+			jk = "perempuan"
+		}
+	}
 	alamat := ""
 	if pasien.Alamat != nil { alamat = *pasien.Alamat }
 	if req.Alamat != "" { alamat = req.Alamat }
@@ -99,69 +119,15 @@ func (h *PasienHandler) UpdateProfile(c *gin.Context) {
 		utils.InternalError(c, "Gagal memperbarui profil: "+err.Error())
 		return
 	}
-	utils.SuccessResponse(c, "Profil berhasil diperbarui", nil)
-}
 
-// GetKartuDigital returns digital patient ID card info with barcode/QR code data.
-func (h *PasienHandler) GetKartuDigital(c *gin.Context) {
-	userID := c.GetInt("user_id")
-	pasien, err := h.repo.FindByUserID(c.Request.Context(), userID)
-	if err != nil || pasien == nil {
-		utils.NotFound(c, "Profil pasien tidak ditemukan")
-		return
+	if req.KontakDaruratNama != "" || req.KontakDaruratHp != "" || req.NamaSuami != "" {
+		var kdNama, kdHp, suami *string
+		if req.KontakDaruratNama != "" { kdNama = &req.KontakDaruratNama }
+		if req.KontakDaruratHp != "" { kdHp = &req.KontakDaruratHp }
+		if req.NamaSuami != "" { suami = &req.NamaSuami }
+		_ = h.repo.UpdateExtendedProfile(c.Request.Context(), pasien.ID, kdNama, kdHp, suami)
 	}
 
-	namaKlinik := "Klinik Indah Care Plus"
-	alamatKlinik := "Jl. Indah Care No. 45, Jakarta"
-	if h.pengaturanRepo != nil {
-		if val, err := h.pengaturanRepo.GetByKey(c.Request.Context(), "nama_klinik"); err == nil && val != "" {
-			namaKlinik = val
-		}
-		if val, err := h.pengaturanRepo.GetByKey(c.Request.Context(), "alamat_klinik"); err == nil && val != "" {
-			alamatKlinik = val
-		}
-	}
-
-	noRM := fmt.Sprintf("RM-%05d", pasien.ID)
-	if pasien.NoRM != nil && *pasien.NoRM != "" {
-		noRM = *pasien.NoRM
-	}
-	nik := ""
-	if pasien.NIK != nil {
-		nik = *pasien.NIK
-	}
-	alamat := ""
-	if pasien.Alamat != nil {
-		alamat = *pasien.Alamat
-	}
-	golDarah := "-"
-	if pasien.GolonganDarah != nil && *pasien.GolonganDarah != "" {
-		golDarah = *pasien.GolonganDarah
-	}
-	riwayatAlergi := "Tidak ada alergi yang dilaporkan"
-	if pasien.RiwayatAlergi != nil && *pasien.RiwayatAlergi != "" {
-		riwayatAlergi = *pasien.RiwayatAlergi
-	}
-
-	resp := dto.KartuDigitalResponse{
-		ID:             pasien.ID,
-		NoRM:           noRM,
-		NamaLengkap:    pasien.NamaLengkap,
-		NIK:            nik,
-		TanggalLahir:   pasien.TanggalLahir.Format("2006-01-02"),
-		Umur:           pasien.Umur,
-		JenisKelamin:   pasien.JenisKelamin,
-		GolonganDarah:  golDarah,
-		RiwayatAlergi:  riwayatAlergi,
-		Alamat:         alamat,
-		NoWa:           pasien.NoWa,
-		KategoriPasien: pasien.KategoriPasien,
-		TanggalDaftar:  pasien.CreatedAt.Format("2006-01-02"),
-		NamaKlinik:     namaKlinik,
-		AlamatKlinik:   alamatKlinik,
-		BarcodeData:    noRM,
-		QRCodeData:     fmt.Sprintf("INDAHCARE:%s:%s", noRM, pasien.NamaLengkap),
-	}
-
-	utils.SuccessResponse(c, "Berhasil", resp)
+	refreshed, _ := h.repo.FindByUserID(c.Request.Context(), userID)
+	utils.SuccessResponse(c, "Profil berhasil diperbarui", refreshed)
 }

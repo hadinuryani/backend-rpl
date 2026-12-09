@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"fmt"
 	"ic-plus-backend/dto"
 	"ic-plus-backend/repositories"
 	"ic-plus-backend/services"
@@ -32,6 +31,7 @@ func (h *JadwalHandler) Create(c *gin.Context) {
 
 	var req dto.CreateJadwalRequest
 	if err := c.ShouldBindJSON(&req); err != nil { utils.BadRequest(c, "Data tidak valid"); return }
+	utils.TrimStrings(&req.TanggalKontrol, &req.Catatan)
 	if err := h.validate.Struct(req); err != nil { utils.ValidationErrorResponse(c, "Validasi gagal", err.Error()); return }
 
 	jk, err := h.service.Create(c.Request.Context(), req.PasienID, bidanID, req.TanggalKontrol, req.Catatan)
@@ -50,8 +50,9 @@ func (h *JadwalHandler) Update(c *gin.Context) {
 	id := parseID(c, "id"); if id == 0 { return }
 	var req dto.UpdateJadwalRequest
 	if err := c.ShouldBindJSON(&req); err != nil { utils.BadRequest(c, "Data tidak valid"); return }
+	utils.TrimStrings(&req.TanggalKontrol, &req.Catatan)
 	if err := h.service.Update(c.Request.Context(), id, req.TanggalKontrol, req.Catatan); err != nil {
-		utils.InternalError(c, err.Error()); return
+		utils.BadRequest(c, err.Error()); return
 	}
 	utils.SuccessResponse(c, "Jadwal berhasil diperbarui", nil)
 }
@@ -92,17 +93,19 @@ func (h *JadwalHandler) UpdateWaktuPengingat(c *gin.Context) {
 		utils.BadRequest(c, "Format data tidak valid")
 		return
 	}
+	utils.TrimStrings(&req.Waktu, &req.NamaKlinik, &req.AlamatKlinik, &req.JamKontrol)
+	if req.Waktu == "" && req.NamaKlinik == "" && req.AlamatKlinik == "" && req.JamKontrol == "" {
+		utils.BadRequest(c, "Minimal satu field pengaturan harus diisi")
+		return
+	}
 
 	// Update waktu_pengingat if provided
 	if req.Waktu != "" {
-		// Validate format HH:MM
-		var hour, minute int
-		_, err := fmt.Sscanf(req.Waktu, "%d:%d", &hour, &minute)
-		if err != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
-			utils.BadRequest(c, "Format waktu tidak valid (HH:MM)")
+		timeStr, ok := utils.ParseStrictTimeHHMM(req.Waktu)
+		if !ok {
+			utils.BadRequest(c, "Format waktu tidak valid (gunakan HH:MM)")
 			return
 		}
-		timeStr := fmt.Sprintf("%02d:%02d", hour, minute)
 		if err := h.pengaturanRepo.Upsert(c.Request.Context(), "waktu_pengingat", timeStr); err != nil {
 			utils.InternalError(c, "Gagal menyimpan pengaturan waktu pengingat")
 			return

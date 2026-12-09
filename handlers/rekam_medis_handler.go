@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"context"
+	"strings"
+
 	"ic-plus-backend/dto"
 	"ic-plus-backend/models"
 	"ic-plus-backend/repositories"
@@ -37,6 +40,15 @@ func (h *RekamMedisHandler) Create(c *gin.Context) {
 
 	var req dto.CreateRekamMedisRequest
 	if err := c.ShouldBindJSON(&req); err != nil { utils.BadRequest(c, "Data tidak valid"); return }
+	utils.TrimStrings(
+		&req.KategoriKunjungan, &req.KeluhanUtama, &req.Tindakan,
+		&req.TekananDarah, &req.KondisiJanin, &req.CatatanTambahan,
+		&req.Saran, &req.LayananNama, &req.TanggalKontrol,
+		&req.CatatanKontrol, &req.MetodePembayaran, &req.CatatanPembayaran,
+	)
+	for i := range req.Resep {
+		utils.TrimStrings(&req.Resep[i].Dosis, &req.Resep[i].AturanPakai, &req.Resep[i].Catatan)
+	}
 	if err := h.validate.Struct(req); err != nil { utils.ValidationErrorResponse(c, "Validasi gagal", err.Error()); return }
 
 	rmID, resepID, tagihanID, err := h.service.CreateWithResep(c.Request.Context(), bidanID, req)
@@ -68,6 +80,39 @@ func (h *RekamMedisHandler) GetByID(c *gin.Context) {
 	utils.SuccessResponse(c, "Berhasil", gin.H{"rekam_medis": rm, "resep": resep})
 }
 
+type rmWithResep struct {
+	models.RekamMedis
+	Resep []models.DetailResep `json:"resep"`
+}
+
+func (h *RekamMedisHandler) enrichWithResep(ctx context.Context, list []models.RekamMedis) []rmWithResep {
+	enriched := make([]rmWithResep, 0, len(list))
+	for _, rm := range list {
+		item := rmWithResep{RekamMedis: rm}
+		resep, _ := h.repo.FindResepByRekamMedisID(ctx, rm.ID)
+		if resep != nil && len(resep.Details) > 0 {
+			item.Resep = resep.Details
+		}
+		enriched = append(enriched, item)
+	}
+	return enriched
+}
+
+// GetAll returns paginated medical records for midwife archive with optional search & kategori filter.
+func (h *RekamMedisHandler) GetAll(c *gin.Context) {
+	search := strings.TrimSpace(c.DefaultQuery("search", ""))
+	kategori := strings.TrimSpace(c.DefaultQuery("kategori", ""))
+	p := utils.GetPaginationParams(c)
+
+	list, total, err := h.repo.FindAll(c.Request.Context(), search, kategori, p.Limit, p.Offset)
+	if err != nil {
+		utils.InternalError(c, "Gagal mengambil arsip rekam medis")
+		return
+	}
+
+	utils.PaginatedResponse(c, "Berhasil", h.enrichWithResep(c.Request.Context(), list), utils.BuildMeta(total, p))
+}
+
 func (h *RekamMedisHandler) GetMyRekamMedis(c *gin.Context) {
 	userID := c.GetInt("user_id")
 	pasien, _ := h.pasienRepo.FindByUserID(c.Request.Context(), userID)
@@ -76,33 +121,24 @@ func (h *RekamMedisHandler) GetMyRekamMedis(c *gin.Context) {
 	list, total, err := h.repo.FindByPasienID(c.Request.Context(), pasien.ID, p.Limit, p.Offset)
 	if err != nil { utils.InternalError(c, "Gagal mengambil data"); return }
 
-	// Enrich each record with resep data
-	type RMWithResep struct {
-		models.RekamMedis
-		Resep []models.DetailResep `json:"resep"`
-	}
-	var enriched []RMWithResep
-	for _, rm := range list {
-		item := RMWithResep{RekamMedis: rm}
-		resep, _ := h.repo.FindResepByRekamMedisID(c.Request.Context(), rm.ID)
-		if resep != nil && len(resep.Details) > 0 {
-			item.Resep = resep.Details
-		}
-		enriched = append(enriched, item)
-	}
-
-	utils.PaginatedResponse(c, "Berhasil", enriched, utils.BuildMeta(total, p))
+	utils.PaginatedResponse(c, "Berhasil", h.enrichWithResep(c.Request.Context(), list), utils.BuildMeta(total, p))
 }
 
 func (h *RekamMedisHandler) Update(c *gin.Context) {
 	id := parseID(c, "id"); if id == 0 { return }
 	var req dto.UpdateRekamMedisRequest
 	if err := c.ShouldBindJSON(&req); err != nil { utils.BadRequest(c, "Data tidak valid"); return }
+	utils.TrimStrings(&req.KategoriKunjungan, &req.KeluhanUtama, &req.TekananDarah, &req.KondisiJanin, &req.CatatanTambahan)
+	if err := h.validate.Struct(req); err != nil { utils.ValidationErrorResponse(c, "Validasi gagal", err.Error()); return }
+	existing, findErr := h.repo.FindByID(c.Request.Context(), id)
+	if findErr != nil || existing == nil { utils.NotFound(c, "Rekam medis tidak ditemukan"); return }
+	keluhan := existing.KeluhanUtama
+	if req.KeluhanUtama != "" { keluhan = req.KeluhanUtama }
 	var td, kj, ct *string
 	if req.TekananDarah != "" { td = &req.TekananDarah }
 	if req.KondisiJanin != "" { kj = &req.KondisiJanin }
 	if req.CatatanTambahan != "" { ct = &req.CatatanTambahan }
-	err := h.repo.Update(c.Request.Context(), id, req.KeluhanUtama, td, req.BeratBadan, req.TinggiFundusUteri, kj, ct)
+	err := h.repo.Update(c.Request.Context(), id, keluhan, td, req.BeratBadan, req.TinggiFundusUteri, kj, ct)
 	if err != nil { utils.InternalError(c, "Gagal memperbarui"); return }
 	utils.SuccessResponse(c, "Berhasil diperbarui", nil)
 }
@@ -119,55 +155,6 @@ func (h *RekamMedisHandler) GetRekamMedisByPasienID(c *gin.Context) {
 		return
 	}
 
-	// Enrich each record with resep data
-	type RMWithResep struct {
-		models.RekamMedis
-		Resep []models.DetailResep `json:"resep"`
-	}
-	var enriched []RMWithResep
-	for _, rm := range list {
-		item := RMWithResep{RekamMedis: rm}
-		resep, _ := h.repo.FindResepByRekamMedisID(c.Request.Context(), rm.ID)
-		if resep != nil && len(resep.Details) > 0 {
-			item.Resep = resep.Details
-		}
-		enriched = append(enriched, item)
-	}
-
-	utils.PaginatedResponse(c, "Berhasil", enriched, utils.BuildMeta(total, p))
-}
-
-// GetMyBukuKIA returns digital Buku KIA for the authenticated patient.
-func (h *RekamMedisHandler) GetMyBukuKIA(c *gin.Context) {
-	userID := c.GetInt("user_id")
-	pasien, err := h.pasienRepo.FindByUserID(c.Request.Context(), userID)
-	if err != nil || pasien == nil {
-		utils.NotFound(c, "Profil pasien tidak ditemukan")
-		return
-	}
-
-	kia, err := h.service.GetBukuKIAPasien(c.Request.Context(), pasien.ID)
-	if err != nil {
-		utils.InternalError(c, "Gagal memuat Buku KIA: "+err.Error())
-		return
-	}
-
-	utils.SuccessResponse(c, "Berhasil memuat Buku KIA", kia)
-}
-
-// GetBukuKIAByPasienID returns digital Buku KIA for a specific patient (for bidan).
-func (h *RekamMedisHandler) GetBukuKIAByPasienID(c *gin.Context) {
-	pasienID := parseID(c, "id")
-	if pasienID == 0 {
-		return
-	}
-
-	kia, err := h.service.GetBukuKIAPasien(c.Request.Context(), pasienID)
-	if err != nil {
-		utils.InternalError(c, "Gagal memuat Buku KIA: "+err.Error())
-		return
-	}
-
-	utils.SuccessResponse(c, "Berhasil memuat Buku KIA", kia)
+	utils.PaginatedResponse(c, "Berhasil", h.enrichWithResep(c.Request.Context(), list), utils.BuildMeta(total, p))
 }
 

@@ -55,6 +55,10 @@ func (h *AntrianHandler) CreateAntrian(c *gin.Context) {
 		utils.BadRequest(c, "Data tidak valid")
 		return
 	}
+	utils.TrimStrings(
+		&req.TanggalKunjungan, &req.Keluhan, &req.LayananNama,
+		&req.LayananID, &req.JamJanji, &req.CatatanPasien, &req.PrioritasAlasan,
+	)
 	if err := h.validate.Struct(req); err != nil {
 		utils.ValidationErrorResponse(c, "Validasi gagal", err.Error())
 		return
@@ -64,6 +68,19 @@ func (h *AntrianHandler) CreateAntrian(c *gin.Context) {
 	if err != nil {
 		utils.BadRequest(c, err.Error())
 		return
+	}
+
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.Local
+	}
+	noReg := fmt.Sprintf("REG-%d-%04d", time.Now().In(loc).Year(), antrian.ID)
+	if err := h.repo.UpdateVisitMeta(c.Request.Context(), antrian.ID, noReg, req.LayananNama, req.LayananID, req.JamJanji, "", "Belum Datang", req.CatatanPasien); err != nil {
+		utils.InternalError(c, "Gagal menyimpan metadata kunjungan: "+err.Error())
+		return
+	}
+	if full, findErr := h.repo.FindByID(c.Request.Context(), antrian.ID); findErr == nil && full != nil {
+		antrian = full
 	}
 
 	utils.CreatedResponse(c, "Pendaftaran berhasil", antrian)
@@ -76,6 +93,13 @@ func (h *AntrianHandler) CreateWalkInAntrian(c *gin.Context) {
 		utils.BadRequest(c, "Data tidak valid")
 		return
 	}
+	utils.TrimStrings(
+		&req.NamaLengkap, &req.NIK, &req.TanggalLahir, &req.JenisKelamin,
+		&req.Alamat, &req.NoWa, &req.GolonganDarah, &req.KategoriPasien,
+		&req.RiwayatAlergi, &req.TanggalKunjungan, &req.Keluhan,
+		&req.LayananNama, &req.LayananID, &req.JamJanji, &req.PrioritasAlasan,
+	)
+	req.KategoriPasien = strings.ToLower(req.KategoriPasien)
 	if err := h.validate.Struct(req); err != nil {
 		utils.ValidationErrorResponse(c, "Validasi gagal", err.Error())
 		return
@@ -91,16 +115,20 @@ func (h *AntrianHandler) CreateWalkInAntrian(c *gin.Context) {
 	if tanggalKunjungan == "" {
 		tanggalKunjungan = time.Now().Format("2006-01-02")
 	} else {
-		if parsedVisit, err := time.Parse("2006-01-02", tanggalKunjungan); err == nil {
-			today := time.Now().Truncate(24 * time.Hour)
-			if parsedVisit.Before(today) {
-				utils.BadRequest(c, "Tanggal kunjungan tidak boleh di masa lampau")
-				return
-			}
+		parsedVisit, err := time.Parse("2006-01-02", tanggalKunjungan)
+		if err != nil {
+			utils.BadRequest(c, "Format tanggal kunjungan tidak valid (gunakan YYYY-MM-DD)")
+			return
+		}
+		today := time.Now().Truncate(24 * time.Hour)
+		if parsedVisit.Before(today) {
+			utils.BadRequest(c, "Tanggal kunjungan tidak boleh di masa lampau")
+			return
 		}
 	}
 
 	var targetPasienID int
+	var createdUserID int
 
 	// Case 1: Existing registered patient selected
 	if req.PasienID != nil && *req.PasienID > 0 {
@@ -112,31 +140,31 @@ func (h *AntrianHandler) CreateWalkInAntrian(c *gin.Context) {
 		targetPasienID = p.ID
 	} else {
 		// Case 2: New Walk-In patient registered on the spot
-		if strings.TrimSpace(req.NamaLengkap) == "" {
+		if req.NamaLengkap == "" {
 			utils.BadRequest(c, "Nama lengkap pasien wajib diisi untuk pasien baru")
 			return
 		}
 
-		if req.NIK != "" {
-			cleanNik := strings.TrimSpace(req.NIK)
-			if len(cleanNik) != 16 {
-				utils.BadRequest(c, "NIK harus berupa 16 digit angka")
-				return
-			}
+		if req.NIK != "" && len(req.NIK) != 16 {
+			utils.BadRequest(c, "NIK harus berupa 16 digit angka")
+			return
 		}
 
 		tglLahir := time.Now().AddDate(-25, 0, 0)
 		if req.TanggalLahir != "" {
-			if parsed, err := time.Parse("2006-01-02", req.TanggalLahir); err == nil {
-				if parsed.After(time.Now()) {
-					utils.BadRequest(c, "Tanggal lahir tidak boleh di masa depan")
-					return
-				}
-				tglLahir = parsed
+			parsed, parseErr := time.Parse("2006-01-02", req.TanggalLahir)
+			if parseErr != nil {
+				utils.BadRequest(c, "Format tanggal lahir tidak valid (gunakan YYYY-MM-DD)")
+				return
 			}
+			if parsed.After(time.Now()) {
+				utils.BadRequest(c, "Tanggal lahir tidak boleh di masa depan")
+				return
+			}
+			tglLahir = parsed
 		}
 
-		rawJk := strings.ToLower(strings.TrimSpace(req.JenisKelamin))
+		rawJk := strings.ToLower(req.JenisKelamin)
 		jk := "perempuan"
 		if rawJk == "l" || rawJk == "pria" || rawJk == "male" || rawJk == "laki-laki" {
 			jk = "laki-laki"
@@ -202,12 +230,27 @@ func (h *AntrianHandler) CreateWalkInAntrian(c *gin.Context) {
 		}
 
 		targetPasienID = newPasien.ID
+		createdUserID = user.ID
 	}
 
 	// Create Queue Ticket
 	antrian, err := h.service.CreateAntrian(c.Request.Context(), targetPasienID, tanggalKunjungan, req.Keluhan, req.IsCito, req.PrioritasAlasan)
 	if err != nil {
+		if createdUserID > 0 && h.db != nil {
+			_, _ = h.db.ExecContext(c.Request.Context(), `DELETE FROM users WHERE id = ?`, createdUserID)
+		}
 		utils.BadRequest(c, err.Error())
+		return
+	}
+
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.Local
+	}
+	nowWIB := time.Now().In(loc)
+	noReg := fmt.Sprintf("REG-%d-%04d", nowWIB.Year(), antrian.ID)
+	if err := h.repo.UpdateVisitMeta(c.Request.Context(), antrian.ID, noReg, req.LayananNama, req.LayananID, req.JamJanji, nowWIB.Format("15:04")+" WIB", "Sudah Hadir", ""); err != nil {
+		utils.InternalError(c, "Gagal memperbarui metadata kunjungan: "+err.Error())
 		return
 	}
 
@@ -262,13 +305,27 @@ func (h *AntrianHandler) GetAntrianDetail(c *gin.Context) {
 	utils.SuccessResponse(c, "Berhasil", antrian)
 }
 
-// GetTodayAntrian returns today's queue list for bidan.
-// Supports optional ?tanggal=YYYY-MM-DD to query a specific date (defaults to today WIB).
+// GetTodayAntrian returns today's queue list or all queues (?all=1 / ?tanggal=all) for bidan.
 func (h *AntrianHandler) GetTodayAntrian(c *gin.Context) {
-	loc, _ := time.LoadLocation("Asia/Jakarta")
-	tanggalStr := c.DefaultQuery("tanggal", time.Now().In(loc).Format("2006-01-02"))
-	status := c.DefaultQuery("status", "")
+	status := strings.TrimSpace(c.DefaultQuery("status", ""))
+	search := strings.TrimSpace(c.DefaultQuery("search", ""))
 	p := utils.GetPaginationParams(c)
+
+	if c.Query("all") == "1" || c.Query("tanggal") == "all" {
+		list, total, err := h.repo.FindAllBidan(c.Request.Context(), status, search, p.Limit, p.Offset)
+		if err != nil {
+			utils.InternalError(c, "Gagal mengambil data semua kunjungan")
+			return
+		}
+		utils.PaginatedResponse(c, "Berhasil", list, utils.BuildMeta(total, p))
+		return
+	}
+
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.Local
+	}
+	tanggalStr := c.DefaultQuery("tanggal", time.Now().In(loc).Format("2006-01-02"))
 
 	list, total, err := h.repo.FindByDateAndStatus(c.Request.Context(), tanggalStr, status, p.Limit, p.Offset)
 	if err != nil {
@@ -278,17 +335,124 @@ func (h *AntrianHandler) GetTodayAntrian(c *gin.Context) {
 	utils.PaginatedResponse(c, "Berhasil", list, utils.BuildMeta(total, p))
 }
 
-// CancelAntrian cancels an antrian (bidan).
+// UpdateStatus updates queue workflow status, attendance status, and midwife notes.
+func (h *AntrianHandler) UpdateStatus(c *gin.Context) {
+	id := parseID(c, "id")
+	if id == 0 {
+		return
+	}
+
+	var req struct {
+		Status           string `json:"status"`
+		StatusKedatangan string `json:"status_kedatangan"`
+		CatatanBidan     string `json:"catatan_bidan"`
+		JamHadir         string `json:"jam_hadir"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.BadRequest(c, "Data status tidak valid")
+		return
+	}
+	utils.TrimStrings(&req.Status, &req.StatusKedatangan, &req.CatatanBidan, &req.JamHadir)
+	req.Status = strings.ToLower(req.Status)
+	if req.Status == "" && req.StatusKedatangan == "" && req.JamHadir == "" && req.CatatanBidan == "" {
+		utils.BadRequest(c, "Minimal satu field status harus diisi")
+		return
+	}
+
+	ctx := c.Request.Context()
+	if req.Status != "" {
+		validStatuses := map[string]bool{"menunggu": true, "proses": true, "selesai": true, "batal": true}
+		if !validStatuses[req.Status] {
+			utils.BadRequest(c, "Status antrian tidak valid")
+			return
+		}
+		if err := h.repo.UpdateStatusWithNote(ctx, id, req.Status, req.CatatanBidan); err != nil {
+			utils.InternalError(c, "Gagal memperbarui status antrian: "+err.Error())
+			return
+		}
+		if req.Status == "selesai" && h.db != nil {
+			loc, _ := time.LoadLocation("Asia/Jakarta")
+			if loc == nil { loc = time.Local }
+			_, _ = h.db.ExecContext(ctx, `UPDATE antrian SET waktu_selesai = COALESCE(waktu_selesai, ?) WHERE id = ?`, time.Now().In(loc).Format("15:04")+" WIB", id)
+		}
+	}
+
+	if (req.StatusKedatangan != "" || req.JamHadir != "") && h.db != nil {
+		_, _ = h.db.ExecContext(ctx,
+			`UPDATE antrian SET status_kedatangan = COALESCE(NULLIF(?, ''), status_kedatangan), jam_hadir = COALESCE(NULLIF(?, ''), jam_hadir) WHERE id = ?`,
+			req.StatusKedatangan, req.JamHadir, id,
+		)
+	}
+
+	updated, _ := h.repo.FindByID(ctx, id)
+	utils.SuccessResponse(c, "Status kunjungan diperbarui", updated)
+}
+
+// CancelAntrian cancels an antrian (bidan) with optional reason.
 func (h *AntrianHandler) CancelAntrian(c *gin.Context) {
 	id := parseID(c, "id")
-	if id == 0 { return }
+	if id == 0 {
+		return
+	}
 
-	err := h.repo.UpdateStatus(c.Request.Context(), id, "batal")
-	if err != nil {
+	var req struct {
+		AlasanBatal string `json:"alasan_batal"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	alasan := strings.TrimSpace(req.AlasanBatal)
+	if alasan == "" {
+		alasan = "Dibatalkan oleh Bidan"
+	}
+
+	if err := h.repo.CancelWithReason(c.Request.Context(), id, alasan, "Bidan"); err != nil {
 		utils.InternalError(c, "Gagal membatalkan antrian")
 		return
 	}
 	utils.SuccessResponse(c, "Antrian berhasil dibatalkan", nil)
+}
+
+// CancelByPasien allows a patient to cancel their own waiting appointment.
+func (h *AntrianHandler) CancelByPasien(c *gin.Context) {
+	id := parseID(c, "id")
+	if id == 0 {
+		return
+	}
+
+	userID := c.GetInt("user_id")
+	pasien, err := h.pasienRepo.FindByUserID(c.Request.Context(), userID)
+	if err != nil || pasien == nil {
+		utils.NotFound(c, "Profil pasien tidak ditemukan")
+		return
+	}
+
+	antrian, err := h.repo.FindByID(c.Request.Context(), id)
+	if err != nil || antrian == nil {
+		utils.NotFound(c, "Kunjungan tidak ditemukan")
+		return
+	}
+	if antrian.PasienID != pasien.ID {
+		utils.Forbidden(c, "Anda tidak memiliki izin membatalkan kunjungan ini")
+		return
+	}
+	if antrian.Status == "selesai" || antrian.Status == "proses" {
+		utils.BadRequest(c, "Kunjungan yang sedang diproses atau selesai tidak dapat dibatalkan")
+		return
+	}
+
+	var req struct {
+		AlasanBatal string `json:"alasan_batal"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	alasan := strings.TrimSpace(req.AlasanBatal)
+	if alasan == "" {
+		alasan = "Dibatalkan oleh Pasien"
+	}
+
+	if err := h.repo.CancelWithReason(c.Request.Context(), id, alasan, "Pasien"); err != nil {
+		utils.InternalError(c, "Gagal membatalkan kunjungan")
+		return
+	}
+	utils.SuccessResponse(c, "Pendaftaran kunjungan berhasil dibatalkan", nil)
 }
 
 // PanggilAntrian triggers audio/screen call for a patient queue number (bidan).
@@ -298,6 +462,7 @@ func (h *AntrianHandler) PanggilAntrian(c *gin.Context) {
 
 	var req dto.PanggilAntrianRequest
 	_ = c.ShouldBindJSON(&req)
+	utils.TrimStrings(&req.RuangPanggil)
 
 	ruang := req.RuangPanggil
 	if ruang == "" && h.pengaturanRepo != nil {

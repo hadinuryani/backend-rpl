@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"strings"
+
 	"ic-plus-backend/dto"
 	"ic-plus-backend/repositories"
 	"ic-plus-backend/services"
@@ -40,6 +42,8 @@ func (h *SuratMedisHandler) Create(c *gin.Context) {
 		utils.BadRequest(c, "Data tidak valid: "+err.Error())
 		return
 	}
+	utils.TrimStrings(&req.JenisSurat, &req.NoRM, &req.TanggalSurat, &req.Keperluan)
+	req.JenisSurat = strings.ToLower(req.JenisSurat)
 	if err := h.validate.Struct(req); err != nil {
 		utils.ValidationErrorResponse(c, "Validasi gagal", err.Error())
 		return
@@ -101,8 +105,8 @@ func (h *SuratMedisHandler) GetMySurat(c *gin.Context) {
 
 // GetAll returns list of all medical letters for bidan
 func (h *SuratMedisHandler) GetAll(c *gin.Context) {
-	jenis := c.Query("jenis")
-	search := c.Query("search")
+	jenis := strings.TrimSpace(c.Query("jenis"))
+	search := strings.TrimSpace(c.Query("search"))
 	p := utils.GetPaginationParams(c)
 
 	list, total, err := h.service.GetAll(c.Request.Context(), jenis, search, p.Limit, p.Offset)

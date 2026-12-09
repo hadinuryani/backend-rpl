@@ -45,51 +45,44 @@ func main() {
 	klinikRepo := repositories.NewKlinikRepository(db)
 	bidanRepo := repositories.NewBidanRepository(db)
 	pengaturanRepo := repositories.NewPengaturanRepository(db)
-	monitorRepo := repositories.NewMonitorRepository(db)
 	billingRepo := repositories.NewBillingRepository(db)
 	suratRepo := repositories.NewSuratMedisRepository(db)
-	laporanRepo := repositories.NewLaporanRepository(db)
+	pengeluaranRepo := repositories.NewPengeluaranRepository(db)
+	jpRepo := repositories.NewJadwalPraktikRepository(db)
 
 	// 4. Initialize services
 	billingService := services.NewBillingService(billingRepo, db)
 	antrianService := services.NewAntrianService(antrianRepo, klinikRepo)
 	rmService := services.NewRekamMedisService(rmRepo, antrianRepo, jadwalRepo, pasienRepo, billingService, db)
 	jadwalService := services.NewJadwalService(jadwalRepo)
-	notifService := services.NewNotifikasiService(notifRepo)
 	invService := services.NewInventoriService(invRepo)
 	suratService := services.NewSuratMedisService(suratRepo, pasienRepo, rmRepo)
-	laporanService := services.NewLaporanService(laporanRepo)
-	_ = notifService
 
-	// 5. Initialize WA gateway
-	var waGateway services.WAGateway
-	if cfg.WAAPIToken != "" && cfg.WAAPIToken != "your-fonnte-api-token" {
-		waGateway = services.NewFonnteWAGateway(cfg.WAGatewayURL, cfg.WAAPIToken)
-		log.Println("WhatsApp Gateway: Fonnte (LIVE)")
+	// 5. Initialize Email Service (SMTP)
+	emailService := services.NewSMTPEmailService(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPass, cfg.SMTPFrom)
+	if cfg.SMTPUser != "" && cfg.SMTPPass != "" {
+		log.Printf("Email Service: SMTP (%s:%s)", cfg.SMTPHost, cfg.SMTPPort)
 	} else {
-		waGateway = &services.StubWAGateway{}
-		log.Println("WhatsApp Gateway: Stub (console only — set WA_API_TOKEN to enable)")
+		log.Println("Email Service: Stub (console only — set SMTP_USER & SMTP_PASS in .env to enable)")
 	}
-	scheduler := services.NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, waGateway)
+	scheduler := services.NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, emailService)
 
-	authService := services.NewAuthService(userRepo, pasienRepo, waGateway, db)
+	authService := services.NewAuthService(userRepo, pasienRepo, emailService, db)
 
 	// 6. Initialize handlers
-	authHandler := handlers.NewAuthHandler(authService)
+	authHandler := handlers.NewAuthHandler(authService, pasienRepo, bidanRepo)
 	pasienHandler := handlers.NewPasienHandler(pasienRepo, pengaturanRepo)
 	bidanHandler := handlers.NewBidanHandler(pasienRepo, userRepo, bidanRepo, pengaturanRepo, db)
-	klinikHandler := handlers.NewKlinikHandler(klinikRepo, bidanRepo)
+	klinikHandler := handlers.NewKlinikHandler(klinikRepo, bidanRepo, pengaturanRepo, jpRepo)
 	antrianHandler := handlers.NewAntrianHandler(antrianService, antrianRepo, pasienRepo, pengaturanRepo, klinikRepo, userRepo, db)
 	rmHandler := handlers.NewRekamMedisHandler(rmService, rmRepo, pasienRepo, bidanRepo, klinikRepo)
-	resepHandler := handlers.NewResepHandler(rmRepo)
 	jadwalHandler := handlers.NewJadwalHandler(jadwalService, jadwalRepo, pasienRepo, bidanRepo, pengaturanRepo, scheduler)
-	notifHandler := handlers.NewNotifikasiHandler(notifRepo, pasienRepo)
-	invHandler := handlers.NewInventoriHandler(invService, invRepo, bidanRepo)
-	dashHandler := handlers.NewDashboardHandler(antrianRepo, invRepo, pasienRepo, klinikRepo, jadwalRepo)
-	monitorHandler := handlers.NewMonitorHandler(monitorRepo)
-	billingHandler := handlers.NewBillingHandler(billingService, pasienRepo)
+	jpHandler := handlers.NewJadwalPraktikHandler(jpRepo, antrianRepo, klinikRepo)
+	pengaturanHandler := handlers.NewPengaturanHandler(pengaturanRepo)
+	invHandler := handlers.NewInventoriHandler(invService, invRepo, bidanRepo, pengeluaranRepo, db)
+	dashHandler := handlers.NewDashboardHandler(antrianRepo, invRepo, pasienRepo, klinikRepo, jadwalRepo, billingRepo)
+	billingHandler := handlers.NewBillingHandler(billingService, pasienRepo, pengeluaranRepo, emailService)
 	suratHandler := handlers.NewSuratMedisHandler(suratService, pasienRepo, bidanRepo)
-	laporanHandler := handlers.NewLaporanHandler(laporanService)
 
 	// 7. Setup Gin router
 	if cfg.AppEnv == "production" {
@@ -99,29 +92,11 @@ func main() {
 	r.Use(middleware.CORSMiddleware())
 
 	// 8. Register routes
-	routes.RegisterRoutes(r, authHandler, pasienHandler, bidanHandler, klinikHandler, antrianHandler, rmHandler, resepHandler, jadwalHandler, notifHandler, invHandler, dashHandler, monitorHandler, billingHandler, suratHandler, laporanHandler)
+	routes.RegisterRoutes(r, authHandler, pasienHandler, bidanHandler, klinikHandler, antrianHandler, rmHandler, jadwalHandler, jpHandler, pengaturanHandler, invHandler, dashHandler, billingHandler, suratHandler)
 
 	// Health check
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "time": time.Now().Format(time.RFC3339)})
-	})
-
-	// Test WhatsApp sending endpoint (Protected: Bidan only)
-	r.POST("/api/v1/test-wa", middleware.AuthMiddleware(), middleware.RequireRole("bidan"), func(c *gin.Context) {
-		var req struct {
-			Target  string `json:"target" binding:"required"`
-			Message string `json:"message" binding:"required"`
-		}
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Target dan message wajib diisi"})
-			return
-		}
-		err := waGateway.SendMessage(req.Target, req.Message)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"status": "success", "message": "WhatsApp berhasil dikirim!"})
 	})
 
 	// 9. Start scheduler

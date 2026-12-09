@@ -13,32 +13,18 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// WAGateway is the interface for sending WhatsApp messages.
-// Implement this interface to swap in a real sender.
-type WAGateway interface {
-	SendMessage(target, message string) error
-}
-
-// StubWAGateway logs messages to console instead of sending real WhatsApp messages.
-type StubWAGateway struct{}
-
-func (s *StubWAGateway) SendMessage(target, message string) error {
-	log.Printf("📱 [WA STUB] To: %s\n   Message: %s\n", target, message)
-	return nil
-}
-
 // SchedulerService manages the H-1 notification cron job.
 type SchedulerService struct {
-	jadwalRepo    repositories.JadwalRepo
-	notifRepo     repositories.NotifikasiRepo
+	jadwalRepo     repositories.JadwalRepo
+	notifRepo      repositories.NotifikasiRepo
 	pengaturanRepo repositories.PengaturanRepo
-	waGateway     WAGateway
-	cron          *cron.Cron
-	mu            sync.Mutex
-	entryID       cron.EntryID
+	emailSender    EmailSender
+	cron           *cron.Cron
+	mu             sync.Mutex
+	entryID        cron.EntryID
 }
 
-func NewSchedulerService(jadwalRepo repositories.JadwalRepo, notifRepo repositories.NotifikasiRepo, pengaturanRepo repositories.PengaturanRepo, waGateway WAGateway) *SchedulerService {
+func NewSchedulerService(jadwalRepo repositories.JadwalRepo, notifRepo repositories.NotifikasiRepo, pengaturanRepo repositories.PengaturanRepo, emailSender EmailSender) *SchedulerService {
 	// Use WIB timezone (UTC+7)
 	loc, _ := time.LoadLocation("Asia/Jakarta")
 	c := cron.New(cron.WithLocation(loc))
@@ -46,7 +32,7 @@ func NewSchedulerService(jadwalRepo repositories.JadwalRepo, notifRepo repositor
 		jadwalRepo:     jadwalRepo,
 		notifRepo:      notifRepo,
 		pengaturanRepo: pengaturanRepo,
-		waGateway:      waGateway,
+		emailSender:    emailSender,
 		cron:           c,
 	}
 }
@@ -167,7 +153,12 @@ func (s *SchedulerService) runH1NotificationJob() {
 		judul := "Pengingat Jadwal Kontrol"
 		jadwalID := jk.ID
 
-		err := s.waGateway.SendMessage(jk.NoWaPasien, message)
+		if jk.EmailPasien == "" {
+			log.Printf("[SCHEDULER] Pasien %s tidak memiliki email, melewati notifikasi H-1", jk.NamaPasien)
+			continue
+		}
+
+		err := s.emailSender.SendEmail(jk.EmailPasien, "Pengingat Jadwal Kontrol Besok - Klinik Indah Care Plus", message)
 		if err != nil {
 			log.Printf(" Failed to send WA to %s: %v\n", jk.NoWaPasien, err)
 			s.jadwalRepo.UpdateNotifStatus(ctx, jk.ID, "gagal")

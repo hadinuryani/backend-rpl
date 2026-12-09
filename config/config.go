@@ -18,8 +18,11 @@ type Config struct {
 	DatabaseURL    string
 	JWTSecret      string
 	JWTExpireHours int
-	WAGatewayURL   string
-	WAAPIToken     string
+	SMTPHost       string
+	SMTPPort       string
+	SMTPUser       string
+	SMTPPass       string
+	SMTPFrom       string
 	AllowedOrigins []string
 }
 
@@ -77,8 +80,11 @@ func GetConfig() *Config {
 			JWTSecret:      jwtSecret,
 			JWTExpireHours: expireHours,
 
-			WAGatewayURL: getEnv("WA_GATEWAY_URL", "https://api.fonnte.com/send"),
-			WAAPIToken:   getEnv("WA_API_TOKEN", ""),
+			SMTPHost: getEnv("SMTP_HOST", "smtp.gmail.com"),
+			SMTPPort: getEnv("SMTP_PORT", "587"),
+			SMTPUser: getEnv("SMTP_USER", ""),
+			SMTPPass: getEnv("SMTP_PASS", ""),
+			SMTPFrom: getEnv("SMTP_FROM", "Klinik Indah Care Plus <noreply@indahcare.id>"),
 
 			AllowedOrigins: origins,
 		}

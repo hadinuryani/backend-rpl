@@ -9,23 +9,25 @@ import (
 	"ic-plus-backend/models"
 )
 
-// MockWAGateway implements WAGateway for testing
-type MockWAGateway struct {
-	SentMessages []struct {
-		Target  string
-		Message string
+// MockEmailSender implements EmailSender for testing
+type MockEmailSender struct {
+	SentEmails []struct {
+		To      string
+		Subject string
+		Body    string
 	}
 	ErrorToReturn error
 }
 
-func (m *MockWAGateway) SendMessage(target, message string) error {
+func (m *MockEmailSender) SendEmail(to, subject, body string) error {
 	if m.ErrorToReturn != nil {
 		return m.ErrorToReturn
 	}
-	m.SentMessages = append(m.SentMessages, struct {
-		Target  string
-		Message string
-	}{Target: target, Message: message})
+	m.SentEmails = append(m.SentEmails, struct {
+		To      string
+		Subject string
+		Body    string
+	}{To: to, Subject: subject, Body: body})
 	return nil
 }
 
@@ -33,7 +35,7 @@ func TestSchedulerService_RunH1NotificationJob_Success(t *testing.T) {
 	jadwalRepo := NewMockJadwalRepo()
 	notifRepo := NewMockNotifikasiRepo()
 	pengaturanRepo := NewMockPengaturanRepo()
-	waGateway := &MockWAGateway{}
+	emailSender := &MockEmailSender{}
 
 	// Setup settings
 	pengaturanRepo.Settings["nama_klinik"] = "Klinik Indah Care Plus (IC+)"
@@ -58,31 +60,32 @@ func TestSchedulerService_RunH1NotificationJob_Success(t *testing.T) {
 		StatusNotifikasi:   "belum",
 		NamaPasien:         "Doeng",
 		NoWaPasien:         "081259277769",
+		EmailPasien:        "doeng@example.com",
 		JenisKelaminPasien: "laki-laki",
 	}
 	jadwalRepo.Schedules[jk.ID] = jk
 
-	service := NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, waGateway)
+	service := NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, emailSender)
 
 	// Run job
 	service.runH1NotificationJob()
 
-	// Verify WA Gateway was called
-	if len(waGateway.SentMessages) != 1 {
-		t.Fatalf("expected 1 WA message to be sent, got %d", len(waGateway.SentMessages))
+	// Verify Email Sender was called
+	if len(emailSender.SentEmails) != 1 {
+		t.Fatalf("expected 1 email to be sent, got %d", len(emailSender.SentEmails))
 	}
-	msg := waGateway.SentMessages[0]
-	if msg.Target != "081259277769" {
-		t.Errorf("expected target 081259277769, got %s", msg.Target)
+	msg := emailSender.SentEmails[0]
+	if msg.To != "doeng@example.com" {
+		t.Errorf("expected target doeng@example.com, got %s", msg.To)
 	}
-	if !strings.Contains(msg.Message, "Bapak Doeng") {
-		t.Errorf("expected message to contain 'Bapak Doeng', got: %s", msg.Message)
+	if !strings.Contains(msg.Body, "Bapak Doeng") {
+		t.Errorf("expected message to contain 'Bapak Doeng', got: %s", msg.Body)
 	}
-	if !strings.Contains(msg.Message, "Klinik Indah Care Plus (IC+)") {
-		t.Errorf("expected message to contain clinic name, got: %s", msg.Message)
+	if !strings.Contains(msg.Body, "Klinik Indah Care Plus (IC+)") {
+		t.Errorf("expected message to contain clinic name, got: %s", msg.Body)
 	}
-	if !strings.Contains(msg.Message, "https://indah-care.vercel.app/") {
-		t.Errorf("expected message to contain status check link, got: %s", msg.Message)
+	if !strings.Contains(msg.Body, "https://indah-care.vercel.app/") {
+		t.Errorf("expected message to contain status check link, got: %s", msg.Body)
 	}
 
 	// Verify notification record in DB
@@ -105,8 +108,8 @@ func TestSchedulerService_RunH1NotificationJob_GatewayError(t *testing.T) {
 	jadwalRepo := NewMockJadwalRepo()
 	notifRepo := NewMockNotifikasiRepo()
 	pengaturanRepo := NewMockPengaturanRepo()
-	waGateway := &MockWAGateway{
-		ErrorToReturn: errors.New("gateway offline"),
+	emailSender := &MockEmailSender{
+		ErrorToReturn: errors.New("smtp offline"),
 	}
 
 	// Setup tomorrow's schedule
@@ -127,10 +130,11 @@ func TestSchedulerService_RunH1NotificationJob_GatewayError(t *testing.T) {
 		StatusNotifikasi: "belum",
 		NamaPasien:       "Doeng",
 		NoWaPasien:       "081259277769",
+		EmailPasien:      "doeng@example.com",
 	}
 	jadwalRepo.Schedules[jk.ID] = jk
 
-	service := NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, waGateway)
+	service := NewSchedulerService(jadwalRepo, notifRepo, pengaturanRepo, emailSender)
 
 	// Run job
 	service.runH1NotificationJob()

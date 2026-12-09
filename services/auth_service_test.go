@@ -8,8 +8,8 @@ import (
 func TestAuthService_Register(t *testing.T) {
 	userRepo := NewMockUserRepo()
 	pasienRepo := NewMockPasienRepo()
-	waGateway := &StubWAGateway{}
-	service := NewAuthService(userRepo, pasienRepo, waGateway)
+	emailSender := &MockEmailSender{}
+	service := NewAuthService(userRepo, pasienRepo, emailSender)
 
 	ctx := context.Background()
 
@@ -44,8 +44,8 @@ func TestAuthService_Register(t *testing.T) {
 func TestAuthService_Login(t *testing.T) {
 	userRepo := NewMockUserRepo()
 	pasienRepo := NewMockPasienRepo()
-	waGateway := &StubWAGateway{}
-	service := NewAuthService(userRepo, pasienRepo, waGateway)
+	emailSender := &MockEmailSender{}
+	service := NewAuthService(userRepo, pasienRepo, emailSender)
 
 	ctx := context.Background()
 
@@ -83,8 +83,8 @@ func TestAuthService_Login(t *testing.T) {
 func TestAuthService_ForgotPasswordAndReset(t *testing.T) {
 	userRepo := NewMockUserRepo()
 	pasienRepo := NewMockPasienRepo()
-	waGateway := &StubWAGateway{}
-	service := NewAuthService(userRepo, pasienRepo, waGateway)
+	emailSender := &MockEmailSender{}
+	service := NewAuthService(userRepo, pasienRepo, emailSender)
 
 	ctx := context.Background()
 
@@ -95,7 +95,7 @@ func TestAuthService_ForgotPasswordAndReset(t *testing.T) {
 	}
 
 	// Test Forgot Password
-	err = service.ForgotPassword(ctx, "082222")
+	err = service.ForgotPassword(ctx, "forgot@example.com")
 	if err != nil {
 		t.Fatalf("expected no error for forgot password, got %v", err)
 	}
@@ -110,13 +110,13 @@ func TestAuthService_ForgotPasswordAndReset(t *testing.T) {
 	}
 
 	// Test Reset Password with Wrong OTP
-	err = service.ResetPassword(ctx, "082222", "000000", "newpassword123")
+	err = service.ResetPassword(ctx, "forgot@example.com", "000000", "newpassword123")
 	if err == nil {
 		t.Error("expected error for wrong OTP, got nil")
 	}
 
 	// Test Reset Password with Correct OTP
-	err = service.ResetPassword(ctx, "082222", otp.Code, "newpassword123")
+	err = service.ResetPassword(ctx, "forgot@example.com", otp.Code, "newpassword123")
 	if err != nil {
 		t.Fatalf("expected successful password reset, got %v", err)
 	}

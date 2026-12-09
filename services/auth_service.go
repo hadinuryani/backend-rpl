@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"ic-plus-backend/models"
@@ -16,21 +17,37 @@ import (
 )
 
 type AuthService struct {
-	userRepo   repositories.UserRepo
-	pasienRepo repositories.PasienRepo
-	waGateway  WAGateway
-	db         *sql.DB
+	userRepo    repositories.UserRepo
+	pasienRepo  repositories.PasienRepo
+	emailSender EmailSender
+	db          *sql.DB
 }
 
-func NewAuthService(userRepo repositories.UserRepo, pasienRepo repositories.PasienRepo, waGateway WAGateway, db ...*sql.DB) *AuthService {
+func NewAuthService(userRepo repositories.UserRepo, pasienRepo repositories.PasienRepo, emailSender EmailSender, db ...*sql.DB) *AuthService {
 	var database *sql.DB
 	if len(db) > 0 {
 		database = db[0]
 	}
-	return &AuthService{userRepo: userRepo, pasienRepo: pasienRepo, waGateway: waGateway, db: database}
+	return &AuthService{userRepo: userRepo, pasienRepo: pasienRepo, emailSender: emailSender, db: database}
 }
 
 func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLahirStr, jenisKelamin, alamat, noWa, golDarah string) (*models.User, error) {
+	return s.RegisterWithDetails(ctx, email, password, nama, tglLahirStr, jenisKelamin, alamat, noWa, golDarah, nil, nil, nil)
+}
+
+func (s *AuthService) RegisterWithDetails(ctx context.Context, email, password, nama, tglLahirStr, jenisKelamin, alamat, noWa, golDarah string, nik, alergi, namaSuami *string) (*models.User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	nama = strings.TrimSpace(nama)
+	tglLahirStr = strings.TrimSpace(tglLahirStr)
+	jenisKelamin = strings.ToLower(strings.TrimSpace(jenisKelamin))
+	alamat = strings.TrimSpace(alamat)
+	noWa = strings.TrimSpace(noWa)
+	golDarah = strings.TrimSpace(golDarah)
+
+	if email == "" || strings.TrimSpace(password) == "" || nama == "" || noWa == "" {
+		return nil, fmt.Errorf("email, password, nama lengkap, dan nomor WhatsApp wajib diisi")
+	}
+
 	existing, err := s.userRepo.FindByEmail(ctx, email)
 	if err != nil {
 		return nil, fmt.Errorf("cek email: %w", err)
@@ -47,6 +64,9 @@ func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLa
 	tglLahir, err := time.Parse("2006-01-02", tglLahirStr)
 	if err != nil {
 		return nil, fmt.Errorf("format tanggal lahir tidak valid (gunakan YYYY-MM-DD)")
+	}
+	if tglLahir.After(time.Now()) {
+		return nil, fmt.Errorf("tanggal lahir tidak boleh di masa depan")
 	}
 
 	var golDarahPtr *string
@@ -67,9 +87,20 @@ func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLa
 			return nil, err
 		}
 
-		_, err = s.pasienRepo.CreateByBidan(ctx, tx, nama, tglLahir, jenisKelamin, alamat, noWa, golDarahPtr, user.ID)
+		pasien, err := s.pasienRepo.CreateByBidan(ctx, tx, nama, tglLahir, jenisKelamin, alamat, noWa, golDarahPtr, user.ID)
 		if err != nil {
 			return nil, err
+		}
+
+		if nik != nil || alergi != nil {
+			if err := s.pasienRepo.UpdateDetailTx(ctx, tx, pasien.ID, pasien.NamaLengkap, pasien.TanggalLahir, pasien.JenisKelamin, alamat, noWa, golDarahPtr, nik, nil, alergi); err != nil {
+				return nil, err
+			}
+		}
+		if namaSuami != nil {
+			if err := s.pasienRepo.UpdateExtendedProfileTx(ctx, tx, pasien.ID, nil, nil, namaSuami); err != nil {
+				return nil, err
+			}
 		}
 
 		if err := tx.Commit(); err != nil {
@@ -85,15 +116,25 @@ func (s *AuthService) Register(ctx context.Context, email, password, nama, tglLa
 		return nil, err
 	}
 
-	_, err = s.pasienRepo.Create(ctx, user.ID, nama, tglLahir, jenisKelamin, alamat, noWa, golDarahPtr)
+	pasien, err := s.pasienRepo.Create(ctx, user.ID, nama, tglLahir, jenisKelamin, alamat, noWa, golDarahPtr)
 	if err != nil {
 		return nil, err
+	}
+	if nik != nil || alergi != nil {
+		_ = s.pasienRepo.UpdateDetail(ctx, pasien.ID, pasien.NamaLengkap, pasien.TanggalLahir, pasien.JenisKelamin, alamat, noWa, golDarahPtr, nik, nil, alergi)
+	}
+	if namaSuami != nil {
+		_ = s.pasienRepo.UpdateExtendedProfile(ctx, pasien.ID, nil, nil, namaSuami)
 	}
 
 	return user, nil
 }
 
 func (s *AuthService) Login(ctx context.Context, email, password string) (string, *models.User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || password == "" {
+		return "", nil, fmt.Errorf("email dan password wajib diisi")
+	}
 	user, err := s.userRepo.FindByEmail(ctx, email)
 	if err != nil {
 		return "", nil, err
@@ -148,21 +189,17 @@ func generateOTP() string {
 	return string(b)
 }
 
-func (s *AuthService) ForgotPassword(ctx context.Context, noWa string) error {
-	pasien, err := s.pasienRepo.FindByNoWa(ctx, noWa)
-	if err != nil {
-		return err
+func (s *AuthService) ForgotPassword(ctx context.Context, email string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return fmt.Errorf("email wajib diisi")
 	}
-	if pasien == nil {
-		return fmt.Errorf("nomor WhatsApp tidak terdaftar")
-	}
-
-	user, err := s.userRepo.FindByID(ctx, pasien.UserID)
+	user, err := s.userRepo.FindByEmail(ctx, email)
 	if err != nil {
 		return err
 	}
 	if user == nil {
-		return fmt.Errorf("akun pengguna tidak ditemukan")
+		return fmt.Errorf("email tidak terdaftar")
 	}
 
 	otp := generateOTP()
@@ -173,29 +210,30 @@ func (s *AuthService) ForgotPassword(ctx context.Context, noWa string) error {
 		return fmt.Errorf("gagal menyimpan OTP: %w", err)
 	}
 
-	message := fmt.Sprintf(
-		"Halo 👋\nIni adalah kode OTP untuk melakukan reset password akun Klinik Indah Care Plus (IC+) Anda:\n\n*🔑 %s*\n\nKode ini berlaku selama 15 menit. Jangan bagikan kode ini kepada siapa pun.",
-		otp,
-	)
-
-	err = s.waGateway.SendMessage(noWa, message)
-	if err != nil {
-		return fmt.Errorf("gagal mengirimkan OTP ke nomor %s: %w", noWa, err)
+	if s.emailSender != nil {
+		if err := SendOTPEmail(s.emailSender, email, otp); err != nil {
+			return fmt.Errorf("gagal mengirimkan OTP ke email %s: %w", email, err)
+		}
 	}
 
 	return nil
 }
 
-func (s *AuthService) ResetPassword(ctx context.Context, noWa, otpCode, newPassword string) error {
-	pasien, err := s.pasienRepo.FindByNoWa(ctx, noWa)
+func (s *AuthService) ResetPassword(ctx context.Context, email, otpCode, newPassword string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	otpCode = strings.TrimSpace(otpCode)
+	if email == "" || otpCode == "" || strings.TrimSpace(newPassword) == "" {
+		return fmt.Errorf("email, kode OTP, dan password baru wajib diisi")
+	}
+	userByEmail, err := s.userRepo.FindByEmail(ctx, email)
 	if err != nil {
 		return err
 	}
-	if pasien == nil {
-		return fmt.Errorf("nomor WhatsApp tidak terdaftar")
+	if userByEmail == nil {
+		return fmt.Errorf("email tidak terdaftar")
 	}
 
-	user, err := s.userRepo.FindByIDAndOTP(ctx, pasien.UserID, otpCode)
+	user, err := s.userRepo.FindByIDAndOTP(ctx, userByEmail.ID, otpCode)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package dto
 
 type CreateTarifLayananRequest struct {
+	KodeTarif   string  `json:"kode_tarif"`
 	NamaLayanan string  `json:"nama_layanan" binding:"required"`
 	Kategori    string  `json:"kategori" binding:"required"`
 	Biaya       float64 `json:"biaya" binding:"min=0"`
@@ -16,7 +17,7 @@ type UpdateTarifLayananRequest struct {
 }
 
 type CreateTagihanItemRequest struct {
-	JenisItem   string  `json:"jenis_item" binding:"required"` // 'layanan' or 'obat'
+	JenisItem   string  `json:"jenis_item" binding:"required,oneof=layanan obat"` // 'layanan' or 'obat'
 	ItemID      *int    `json:"item_id"`
 	NamaItem    string  `json:"nama_item" binding:"required"`
 	Jumlah      int     `json:"jumlah" binding:"required,min=1"`
@@ -31,7 +32,19 @@ type CreateTagihanRequest struct {
 }
 
 type BayarTagihanRequest struct {
-	MetodePembayaran string  `json:"metode_pembayaran" binding:"required"` // 'tunai', 'qris', 'transfer'
+	MetodePembayaran string  `json:"metode_pembayaran" binding:"required,oneof=tunai qris transfer"` // 'tunai', 'qris', 'transfer'
 	JumlahBayar      float64 `json:"jumlah_bayar" binding:"min=0"`
 	Catatan          string  `json:"catatan"`
+}
+
+type CreatePengeluaranRequest struct {
+	Tanggal     string  `json:"tanggal"`
+	NoBukti     string  `json:"no_bukti"`
+	Kategori    string  `json:"kategori" binding:"required"`
+	KategoriKey string  `json:"kategori_key"`
+	Deskripsi   string  `json:"deskripsi" binding:"required"`
+	Penerima    string  `json:"penerima" binding:"required"`
+	Nominal     float64 `json:"nominal" binding:"required,gt=0"`
+	MetodeBayar string  `json:"metode_bayar"`
+	Petugas     string  `json:"petugas"`
 }

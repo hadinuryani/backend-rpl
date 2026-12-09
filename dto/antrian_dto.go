@@ -6,6 +6,10 @@ import "ic-plus-backend/models"
 type CreateAntrianRequest struct {
 	TanggalKunjungan string `json:"tanggal_kunjungan" validate:"required"`
 	Keluhan          string `json:"keluhan" validate:"required,max=500"`
+	LayananNama      string `json:"layanan_nama"`
+	LayananID        string `json:"layanan_id"`
+	JamJanji         string `json:"jam_janji"`
+	CatatanPasien    string `json:"catatan_pasien"`
 	IsCito           bool   `json:"is_cito"`
 	PrioritasAlasan  string `json:"prioritas_alasan"`
 }
@@ -29,6 +33,9 @@ type CreateWalkInAntrianRequest struct {
 	// Visit info:
 	TanggalKunjungan string `json:"tanggal_kunjungan"`
 	Keluhan          string `json:"keluhan" validate:"required,max=500"`
+	LayananNama      string `json:"layanan_nama"`
+	LayananID        string `json:"layanan_id"`
+	JamJanji         string `json:"jam_janji"`
 	IsCito           bool   `json:"is_cito"`
 	PrioritasAlasan  string `json:"prioritas_alasan"`
 }

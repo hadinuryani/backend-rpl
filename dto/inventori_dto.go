@@ -10,13 +10,17 @@ type CreateObatRequest struct {
 
 // UpdateObatRequest is the request body for updating a medicine.
 type UpdateObatRequest struct {
-	NamaObat          string `json:"nama_obat" validate:"omitempty"`
-	Kategori          string `json:"kategori" validate:"omitempty"`
-	Satuan            string `json:"satuan" validate:"omitempty"`
-	StokMinimum       *int   `json:"stok_minimum" validate:"omitempty,gte=0"`
-	BatasStokKritis   *int   `json:"batas_stok_kritis" validate:"omitempty,gte=0"`
-	JumlahStok        *int   `json:"jumlah_stok" validate:"omitempty,gte=0"`
-	TanggalKadaluarsa string `json:"tanggal_kadaluarsa" validate:"omitempty"`
+	KodeObat          string   `json:"kode_obat" validate:"omitempty"`
+	NamaObat          string   `json:"nama_obat" validate:"omitempty"`
+	Kategori          string   `json:"kategori" validate:"omitempty"`
+	Satuan            string   `json:"satuan" validate:"omitempty"`
+	StokMinimum       *int     `json:"stok_minimum" validate:"omitempty,gte=0"`
+	BatasStokKritis   *int     `json:"batas_stok_kritis" validate:"omitempty,gte=0"`
+	JumlahStok        *int     `json:"jumlah_stok" validate:"omitempty,gte=0"`
+	HargaBeli         *float64 `json:"harga_beli" validate:"omitempty,gte=0"`
+	HargaJual         *float64 `json:"harga_jual" validate:"omitempty,gte=0"`
+	SuhuSimpan        string   `json:"suhu_simpan" validate:"omitempty"`
+	TanggalKadaluarsa string   `json:"tanggal_kadaluarsa" validate:"omitempty"`
 }
 
 // StokMasukRequest is the request body for adding incoming stock.
@@ -37,12 +41,16 @@ type StokKeluarRequest struct {
 
 // CreateObatWithInventoriRequest combines creating a medicine and its inventory entry.
 type CreateObatWithInventoriRequest struct {
-	NamaObat          string `json:"nama_obat" validate:"required"`
-	Kategori          string `json:"kategori" validate:"omitempty"`
-	Satuan            string `json:"satuan" validate:"required"`
-	StokMinimum       int    `json:"stok_minimum" validate:"omitempty,gte=0"`
-	BatasStokKritis   int    `json:"batas_stok_kritis" validate:"omitempty,gte=0"`
-	JumlahStok        int    `json:"jumlah_stok" validate:"omitempty,gte=0"`
-	TanggalKadaluarsa string `json:"tanggal_kadaluarsa" validate:"omitempty"`
-	BatchNumber       string `json:"batch_number" validate:"omitempty"`
+	KodeObat          string  `json:"kode_obat" validate:"omitempty"`
+	NamaObat          string  `json:"nama_obat" validate:"required"`
+	Kategori          string  `json:"kategori" validate:"omitempty"`
+	Satuan            string  `json:"satuan" validate:"required"`
+	StokMinimum       int     `json:"stok_minimum" validate:"omitempty,gte=0"`
+	BatasStokKritis   int     `json:"batas_stok_kritis" validate:"omitempty,gte=0"`
+	JumlahStok        int     `json:"jumlah_stok" validate:"omitempty,gte=0"`
+	HargaBeli         float64 `json:"harga_beli" validate:"omitempty,gte=0"`
+	HargaJual         float64 `json:"harga_jual" validate:"omitempty,gte=0"`
+	SuhuSimpan        string  `json:"suhu_simpan" validate:"omitempty"`
+	TanggalKadaluarsa string  `json:"tanggal_kadaluarsa" validate:"omitempty"`
+	BatchNumber       string  `json:"batch_number" validate:"omitempty"`
 }

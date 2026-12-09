@@ -8,6 +8,7 @@ type CreateRekamMedisRequest struct {
 	AntrianID         int              `json:"antrian_id" validate:"required"`
 	KategoriKunjungan string           `json:"kategori_kunjungan" validate:"omitempty"` // anc, kb, imunisasi, umum, nifas
 	KeluhanUtama      string           `json:"keluhan_utama" validate:"required"`
+	Tindakan          string           `json:"tindakan" validate:"omitempty"`
 	HPHT              string           `json:"hpht" validate:"omitempty"`
 	HPL               string           `json:"hpl" validate:"omitempty"`
 	UsiaKehamilan     string           `json:"usia_kehamilan" validate:"omitempty"`
@@ -28,8 +29,10 @@ type CreateRekamMedisRequest struct {
 	TanggalLahirAnak  string           `json:"tanggal_lahir_anak" validate:"omitempty"`
 	JenisVaksin       string           `json:"jenis_vaksin" validate:"omitempty"`
 	CatatanTambahan   string           `json:"catatan_tambahan" validate:"omitempty"`
+	Saran             string           `json:"saran" validate:"omitempty"`
 	Resep             []DetailResepDTO `json:"resep" validate:"omitempty,dive"`
 	LayananIDs        []int            `json:"layanan_ids" validate:"omitempty"`
+	LayananNama       string           `json:"layanan_nama" validate:"omitempty"`
 	PerluKontrol      bool             `json:"perlu_kontrol"`
 	TanggalKontrol    string           `json:"tanggal_kontrol" validate:"omitempty"`
 	CatatanKontrol    string           `json:"catatan_kontrol" validate:"omitempty"`
@@ -38,6 +41,7 @@ type CreateRekamMedisRequest struct {
 	MetodePembayaran  string           `json:"metode_pembayaran" validate:"omitempty"`
 	JumlahBayar       *float64         `json:"jumlah_bayar" validate:"omitempty"`
 	CatatanPembayaran string           `json:"catatan_pembayaran" validate:"omitempty"`
+	EmailTerkirim     bool             `json:"email_terkirim" validate:"omitempty"`
 }
 
 // DetailResepDTO represents a single prescription line item in the request.
@@ -52,7 +56,7 @@ type DetailResepDTO struct {
 // UpdateRekamMedisRequest is the request body for updating a medical record.
 type UpdateRekamMedisRequest struct {
 	KategoriKunjungan string   `json:"kategori_kunjungan" validate:"omitempty"`
-	KeluhanUtama      string   `json:"keluhan_utama" validate:"omitempty"`
+	KeluhanUtama      string   `json:"keluhan_utama" validate:"omitempty,min=1"`
 	HPHT              string   `json:"hpht" validate:"omitempty"`
 	HPL               string   `json:"hpl" validate:"omitempty"`
 	UsiaKehamilan     string   `json:"usia_kehamilan" validate:"omitempty"`

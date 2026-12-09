@@ -3,73 +3,73 @@
 
 -- 1. Expand clinic status options to support emergency & break modes
 ALTER TABLE klinik_status DROP CHECK klinik_status_chk_1;
-ALTER TABLE klinik_status ADD CONSTRAINT klinik_status_chk_1 CHECK (status IN ('buka', 'darurat', 'istirahat', 'tutup', 'libur'));
+ALTER TABLE klinik_status ADD CONSTRAINT chk_klinik_status_v2 CHECK (status IN ('buka', 'darurat', 'istirahat', 'tutup', 'libur'));
 
 -- 2. Expand queue (antrian) with 'proses' status and registration/visit metadata
 ALTER TABLE antrian DROP CHECK antrian_chk_1;
-ALTER TABLE antrian ADD CONSTRAINT antrian_chk_1 CHECK (status IN ('menunggu', 'proses', 'selesai', 'batal'));
+ALTER TABLE antrian ADD CONSTRAINT chk_antrian_status_v2 CHECK (status IN ('menunggu', 'proses', 'selesai', 'batal'));
 
 ALTER TABLE antrian
-  ADD COLUMN no_registrasi VARCHAR(30) NULL AFTER no_antrian,
-  ADD COLUMN layanan_nama VARCHAR(255) NULL AFTER no_registrasi,
-  ADD COLUMN layanan_id VARCHAR(50) NULL AFTER layanan_nama,
-  ADD COLUMN jam_janji VARCHAR(60) NULL AFTER tanggal_kunjungan,
-  ADD COLUMN jam_hadir VARCHAR(30) NULL AFTER jam_janji,
-  ADD COLUMN status_kedatangan VARCHAR(20) DEFAULT 'belum' AFTER jam_hadir,
-  ADD COLUMN catatan_pasien TEXT NULL AFTER prioritas_alasan,
-  ADD COLUMN alasan_batal TEXT NULL AFTER catatan_pasien,
-  ADD COLUMN dibatalkan_oleh VARCHAR(30) NULL AFTER alasan_batal,
-  ADD COLUMN catatan_bidan TEXT NULL AFTER dibatalkan_oleh,
-  ADD COLUMN waktu_selesai VARCHAR(30) NULL AFTER catatan_bidan;
+  ADD COLUMN no_registrasi VARCHAR(30) NULL,
+  ADD COLUMN layanan_nama VARCHAR(255) NULL,
+  ADD COLUMN layanan_id VARCHAR(50) NULL,
+  ADD COLUMN jam_janji VARCHAR(60) NULL,
+  ADD COLUMN jam_hadir VARCHAR(30) NULL,
+  ADD COLUMN status_kedatangan VARCHAR(20) DEFAULT 'belum',
+  ADD COLUMN catatan_pasien TEXT NULL,
+  ADD COLUMN alasan_batal TEXT NULL,
+  ADD COLUMN dibatalkan_oleh VARCHAR(30) NULL,
+  ADD COLUMN catatan_bidan TEXT NULL,
+  ADD COLUMN waktu_selesai VARCHAR(30) NULL;
 
 -- 3. Expand pasien with emergency contact & spouse fields, widen golongan_darah
+ALTER TABLE pasien MODIFY COLUMN golongan_darah VARCHAR(20) NULL;
 ALTER TABLE pasien
-  MODIFY COLUMN golongan_darah VARCHAR(20) NULL,
-  ADD COLUMN kontak_darurat_nama VARCHAR(255) NULL AFTER alamat,
-  ADD COLUMN kontak_darurat_hp VARCHAR(30) NULL AFTER kontak_darurat_nama,
-  ADD COLUMN nama_suami VARCHAR(255) NULL AFTER kontak_darurat_hp;
+  ADD COLUMN kontak_darurat_nama VARCHAR(255) NULL,
+  ADD COLUMN kontak_darurat_hp VARCHAR(30) NULL,
+  ADD COLUMN nama_suami VARCHAR(255) NULL;
 
 -- 4. Expand bidan with full professional profile & legal credentials
 ALTER TABLE bidan
-  ADD COLUMN nik VARCHAR(20) NULL AFTER nama_lengkap,
-  ADD COLUMN sipb VARCHAR(120) NULL AFTER no_str,
-  ADD COLUMN no_ibi VARCHAR(100) NULL AFTER sipb,
-  ADD COLUMN faskes_code VARCHAR(60) NULL AFTER no_ibi,
-  ADD COLUMN pendidikan VARCHAR(255) NULL AFTER faskes_code,
-  ADD COLUMN institusi VARCHAR(255) NULL AFTER pendidikan,
-  ADD COLUMN tahun_lulus VARCHAR(10) NULL AFTER institusi,
-  ADD COLUMN pengalaman_tahun VARCHAR(100) NULL AFTER tahun_lulus,
-  ADD COLUMN spesialisasi TEXT NULL AFTER pengalaman_tahun,
-  ADD COLUMN no_telepon_darurat VARCHAR(30) NULL AFTER no_wa,
-  ADD COLUMN alamat_praktik TEXT NULL AFTER no_telepon_darurat,
-  ADD COLUMN kota VARCHAR(100) NULL AFTER alamat_praktik,
-  ADD COLUMN jam_operasional VARCHAR(150) NULL AFTER kota,
-  ADD COLUMN bio TEXT NULL AFTER jam_operasional;
+  ADD COLUMN nik VARCHAR(20) NULL,
+  ADD COLUMN sipb VARCHAR(120) NULL,
+  ADD COLUMN no_ibi VARCHAR(100) NULL,
+  ADD COLUMN faskes_code VARCHAR(60) NULL,
+  ADD COLUMN pendidikan VARCHAR(255) NULL,
+  ADD COLUMN institusi VARCHAR(255) NULL,
+  ADD COLUMN tahun_lulus VARCHAR(10) NULL,
+  ADD COLUMN pengalaman_tahun VARCHAR(100) NULL,
+  ADD COLUMN spesialisasi TEXT NULL,
+  ADD COLUMN no_telepon_darurat VARCHAR(30) NULL,
+  ADD COLUMN alamat_praktik TEXT NULL,
+  ADD COLUMN kota VARCHAR(100) NULL,
+  ADD COLUMN jam_operasional VARCHAR(150) NULL,
+  ADD COLUMN bio TEXT NULL;
 
 -- 5. Expand obat with code, buy price, and storage temperature
 ALTER TABLE obat
-  ADD COLUMN kode_obat VARCHAR(30) NULL AFTER id,
-  ADD COLUMN harga_beli DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER stok_minimum,
-  ADD COLUMN suhu_simpan VARCHAR(100) DEFAULT 'Suhu Kamar (<25C)' AFTER harga_jual;
+  ADD COLUMN kode_obat VARCHAR(30) NULL,
+  ADD COLUMN harga_beli DECIMAL(12,2) NOT NULL DEFAULT 0,
+  ADD COLUMN suhu_simpan VARCHAR(100) DEFAULT 'Suhu Kamar (<25C)';
 
 UPDATE obat SET kode_obat = CONCAT('OBT-', LPAD(id, 3, '0')) WHERE kode_obat IS NULL;
 CREATE UNIQUE INDEX idx_obat_kode ON obat(kode_obat);
 
 -- 6. Expand rekam_medis with tindakan, saran, and rencana_kontrol
 ALTER TABLE rekam_medis
-  ADD COLUMN tindakan TEXT NULL AFTER keluhan_utama,
-  ADD COLUMN saran TEXT NULL AFTER catatan_tambahan,
-  ADD COLUMN rencana_kontrol VARCHAR(50) NULL AFTER saran;
+  ADD COLUMN tindakan TEXT NULL,
+  ADD COLUMN saran TEXT NULL,
+  ADD COLUMN rencana_kontrol VARCHAR(50) NULL;
 
 -- 7. Expand billing (tagihan & tarif_layanan)
 ALTER TABLE tagihan
-  ADD COLUMN no_kwitansi VARCHAR(50) NULL AFTER no_invoice,
-  ADD COLUMN layanan_nama VARCHAR(255) NULL AFTER rekam_medis_id,
-  ADD COLUMN waktu_bayar VARCHAR(30) NULL AFTER dibayar_pada,
-  ADD COLUMN email_terkirim TINYINT(1) DEFAULT 0 AFTER waktu_bayar;
+  ADD COLUMN no_kwitansi VARCHAR(50) NULL,
+  ADD COLUMN layanan_nama VARCHAR(255) NULL,
+  ADD COLUMN waktu_bayar VARCHAR(30) NULL,
+  ADD COLUMN email_terkirim TINYINT(1) DEFAULT 0;
 
 ALTER TABLE tarif_layanan DROP CHECK tarif_layanan_chk_1;
-ALTER TABLE tarif_layanan ADD COLUMN kode_tarif VARCHAR(30) NULL AFTER id;
+ALTER TABLE tarif_layanan ADD COLUMN kode_tarif VARCHAR(30) NULL;
 UPDATE tarif_layanan SET kode_tarif = CONCAT('TRF-', LPAD(id, 3, '0')) WHERE kode_tarif IS NULL;
 CREATE UNIQUE INDEX idx_tarif_kode ON tarif_layanan(kode_tarif);
 

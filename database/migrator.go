@@ -79,8 +79,8 @@ func AutoMigrate(db *sql.DB) error {
 		for _, stmt := range statements {
 			if _, err := db.Exec(stmt); err != nil {
 				var mysqlErr *mysql.MySQLError
-				if errors.As(err, &mysqlErr) && (mysqlErr.Number == 1061 || mysqlErr.Number == 1060 || mysqlErr.Number == 3940) {
-					// Duplicate key/column name or missing check constraint: safe to skip
+				if errors.As(err, &mysqlErr) && (mysqlErr.Number == 1061 || mysqlErr.Number == 1060 || mysqlErr.Number == 3940 || mysqlErr.Number == 3822) {
+					// Duplicate key/column/check constraint name or missing check constraint: safe to skip
 					log.Printf("Notice [%s]: %s (skipping)", file, mysqlErr.Message)
 					continue
 				}

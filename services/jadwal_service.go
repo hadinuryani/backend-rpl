@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/models"
@@ -18,6 +19,8 @@ func NewJadwalService(repo repositories.JadwalRepo) *JadwalService {
 }
 
 func (s *JadwalService) Create(ctx context.Context, pasienID, bidanID int, tanggalStr, catatan string) (*models.JadwalKontrol, error) {
+	tanggalStr = strings.TrimSpace(tanggalStr)
+	catatan = strings.TrimSpace(catatan)
 	tanggal, err := time.Parse("2006-01-02", tanggalStr)
 	if err != nil {
 		return nil, fmt.Errorf("format tanggal tidak valid (gunakan YYYY-MM-DD)")
@@ -34,6 +37,8 @@ func (s *JadwalService) Create(ctx context.Context, pasienID, bidanID int, tangg
 }
 
 func (s *JadwalService) Update(ctx context.Context, id int, tanggalStr, catatan string) error {
+	tanggalStr = strings.TrimSpace(tanggalStr)
+	catatan = strings.TrimSpace(catatan)
 	tanggal, err := time.Parse("2006-01-02", tanggalStr)
 	if err != nil {
 		return fmt.Errorf("format tanggal tidak valid")

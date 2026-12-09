@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestAntrianService_CreateAntrian(t *testing.T) {
@@ -11,10 +12,11 @@ func TestAntrianService_CreateAntrian(t *testing.T) {
 	service := NewAntrianService(antrianRepo, klinikRepo)
 
 	ctx := context.Background()
+	futureDate := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
 
 	// Test Successful Regular Queue Creation
 	antrianRepo.CountTodayVal = 3
-	antrian, err := service.CreateAntrian(ctx, 1, "2026-05-28", "Batuk dan pilek", false, "")
+	antrian, err := service.CreateAntrian(ctx, 1, futureDate, "Batuk dan pilek", false, "")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -30,7 +32,7 @@ func TestAntrianService_CreateAntrian(t *testing.T) {
 
 	// Test Successful CITO Emergency Queue Creation
 	antrianRepo.CountTodayVal = 4
-	citoAntrian, err := service.CreateAntrian(ctx, 1, "2026-05-28", "Pendarahan hebat trimester 3", true, "Gawat Darurat Maternal")
+	citoAntrian, err := service.CreateAntrian(ctx, 1, futureDate, "Pendarahan hebat trimester 3", true, "Gawat Darurat Maternal")
 	if err != nil {
 		t.Fatalf("expected no error for CITO, got %v", err)
 	}
@@ -46,14 +48,14 @@ func TestAntrianService_CreateAntrian(t *testing.T) {
 
 	// Test Failed Queue Creation - Clinic Closed for Regular Patient
 	klinikRepo.Status = "tutup"
-	_, err = service.CreateAntrian(ctx, 1, "2026-05-28", "Demam", false, "")
+	_, err = service.CreateAntrian(ctx, 1, futureDate, "Demam", false, "")
 	if err == nil {
 		t.Error("expected error when clinic is closed for regular patient, got nil")
 	}
 
 	// Test Successful Queue Creation - Clinic Closed but CITO Emergency Allowed
 	antrianRepo.CountTodayVal = 5
-	citoClosedAntrian, err := service.CreateAntrian(ctx, 1, "2026-05-28", "Kejang demam / Pre-eklamsia", true, "Pre-eklamsia Berat")
+	citoClosedAntrian, err := service.CreateAntrian(ctx, 1, futureDate, "Kejang demam / Pre-eklamsia", true, "Pre-eklamsia Berat")
 	if err != nil {
 		t.Errorf("expected CITO to be allowed even when clinic is closed, got error: %v", err)
 	}

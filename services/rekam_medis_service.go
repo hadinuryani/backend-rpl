@@ -41,6 +41,22 @@ func NewRekamMedisService(
 
 // CreateWithResep creates rekam medis + resep + detail_resep + billing + marks antrian as selesai in one transaction.
 func (s *RekamMedisService) CreateWithResep(ctx context.Context, bidanID int, req dto.CreateRekamMedisRequest) (int, int, int, error) {
+	req.KategoriKunjungan = strings.ToLower(strings.TrimSpace(req.KategoriKunjungan))
+	req.KeluhanUtama = strings.TrimSpace(req.KeluhanUtama)
+	req.Tindakan = strings.TrimSpace(req.Tindakan)
+	req.Saran = strings.TrimSpace(req.Saran)
+	req.TekananDarah = strings.TrimSpace(req.TekananDarah)
+	req.KondisiJanin = strings.TrimSpace(req.KondisiJanin)
+	req.CatatanTambahan = strings.TrimSpace(req.CatatanTambahan)
+	req.TanggalKontrol = strings.TrimSpace(req.TanggalKontrol)
+	req.CatatanKontrol = strings.TrimSpace(req.CatatanKontrol)
+	req.LayananNama = strings.TrimSpace(req.LayananNama)
+	req.MetodePembayaran = strings.ToLower(strings.TrimSpace(req.MetodePembayaran))
+	req.CatatanPembayaran = strings.TrimSpace(req.CatatanPembayaran)
+	if req.KeluhanUtama == "" {
+		return 0, 0, 0, fmt.Errorf("keluhan utama wajib diisi")
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("begin transaction: %w", err)
@@ -55,6 +71,30 @@ func (s *RekamMedisService) CreateWithResep(ctx context.Context, bidanID int, re
 	if req.KondisiJanin != "" {
 		kondisiJanin = &req.KondisiJanin
 	}
+	var tindakan, saran, rencanaKontrol *string
+	if req.Tindakan != "" {
+		tindakan = &req.Tindakan
+	}
+	if req.Saran != "" {
+		saran = &req.Saran
+	}
+
+	effectiveControlDate := req.TanggalKontrol
+	effectiveCatatan := req.CatatanKontrol
+	if req.PerluKontrol && effectiveControlDate != "" {
+		// keep as is
+	} else if req.TanggalKembaliKB != "" && (req.KategoriKunjungan == "kb" || req.MetodeKB != "") {
+		effectiveControlDate = req.TanggalKembaliKB
+		effectiveCatatan = fmt.Sprintf("Kontrol / Suntik KB Kembali (%s)", req.MetodeKB)
+	}
+	if effectiveControlDate != "" {
+		rc := effectiveControlDate
+		if effectiveCatatan != "" {
+			rc = fmt.Sprintf("%s — %s", effectiveControlDate, effectiveCatatan)
+		}
+		rencanaKontrol = &rc
+	}
+
 	var catatanTambahan *string
 	if req.CatatanTambahan != "" {
 		catatanTambahan = &req.CatatanTambahan
@@ -134,7 +174,10 @@ func (s *RekamMedisService) CreateWithResep(ctx context.Context, bidanID int, re
 		NamaAnak:          namaAnak,
 		TanggalLahirAnak:  tglLahirAnak,
 		JenisVaksin:       jenisVaksin,
+		Tindakan:          tindakan,
 		CatatanTambahan:   catatanTambahan,
+		Saran:             saran,
+		RencanaKontrol:    rencanaKontrol,
 		Details:           details,
 	}
 
@@ -147,9 +190,14 @@ func (s *RekamMedisService) CreateWithResep(ctx context.Context, bidanID int, re
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	loc, _ := time.LoadLocation("Asia/Jakarta")
+	if loc == nil {
+		loc = time.Local
+	}
+	_, _ = tx.ExecContext(ctx, "UPDATE antrian SET waktu_selesai = COALESCE(waktu_selesai, ?) WHERE id = ?", time.Now().In(loc).Format("15:04")+" WIB", req.AntrianID)
 
-	// Retrieve antrian and pasien ID
-	antrian, err := s.antrianRepo.FindByID(ctx, req.AntrianID)
+	// Retrieve antrian and pasien ID within the same transaction
+	antrian, err := s.antrianRepo.FindByIDTx(ctx, tx, req.AntrianID)
 	if err != nil || antrian == nil {
 		return 0, 0, 0, fmt.Errorf("antrian tidak ditemukan")
 	}
@@ -172,6 +220,9 @@ func (s *RekamMedisService) CreateWithResep(ctx context.Context, bidanID int, re
 		if err != nil {
 			return 0, 0, 0, fmt.Errorf("create billing: %w", err)
 		}
+		if req.LayananNama != "" && tagihanID > 0 {
+			_, _ = tx.ExecContext(ctx, "UPDATE tagihan SET layanan_nama = ? WHERE id = ?", req.LayananNama, tagihanID)
+		}
 
 		// Direct Settlement if requested (1-Click Cash / QRIS Settle)
 		if req.BayarLangsung && tagihanID > 0 {
@@ -189,18 +240,13 @@ func (s *RekamMedisService) CreateWithResep(ctx context.Context, bidanID int, re
 			if jml >= totalTagihan {
 				kembalian = jml - totalTagihan
 			}
-			_ = s.billingService.UpdatePembayaranTx(ctx, tx, tagihanID, jml, kembalian, metode, req.CatatanPembayaran)
+			if err := s.billingService.UpdatePembayaranTx(ctx, tx, tagihanID, jml, kembalian, metode, req.CatatanPembayaran); err != nil {
+				return 0, 0, 0, fmt.Errorf("update pembayaran langsung: %w", err)
+			}
 		}
-	}
-
-	// Auto-create control schedule if requested or if KB return date is present
-	effectiveControlDate := req.TanggalKontrol
-	effectiveCatatan := req.CatatanKontrol
-	if req.PerluKontrol && effectiveControlDate != "" {
-		// keep as is
-	} else if req.TanggalKembaliKB != "" && (req.KategoriKunjungan == "kb" || req.MetodeKB != "") {
-		effectiveControlDate = req.TanggalKembaliKB
-		effectiveCatatan = fmt.Sprintf("Kontrol / Suntik KB Kembali (%s)", req.MetodeKB)
+		if req.EmailTerkirim && tagihanID > 0 {
+			_, _ = tx.ExecContext(ctx, "UPDATE tagihan SET email_terkirim = 1 WHERE id = ?", tagihanID)
+		}
 	}
 
 	if effectiveControlDate != "" {

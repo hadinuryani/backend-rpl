@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/models"
@@ -21,6 +22,14 @@ func NewAntrianService(antrianRepo repositories.AntrianRepo, klinikRepo reposito
 
 // CreateAntrian registers a new visit. Auto-generates queue number, checks clinic status.
 func (s *AntrianService) CreateAntrian(ctx context.Context, pasienID int, tanggalStr, keluhan string, isCito bool, prioritasAlasan string) (*models.Antrian, error) {
+	tanggalStr = strings.TrimSpace(tanggalStr)
+	keluhan = strings.TrimSpace(keluhan)
+	prioritasAlasan = strings.TrimSpace(prioritasAlasan)
+
+	if keluhan == "" {
+		return nil, fmt.Errorf("keluhan wajib diisi")
+	}
+
 	klinikStatus := s.klinikRepo.GetStatusString(ctx)
 	if klinikStatus != "buka" && !isCito {
 		return nil, fmt.Errorf("klinik sedang tutup, pendaftaran tidak tersedia")

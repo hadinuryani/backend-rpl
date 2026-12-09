@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestJadwalService_CRUD(t *testing.T) {
@@ -10,9 +11,11 @@ func TestJadwalService_CRUD(t *testing.T) {
 	service := NewJadwalService(repo)
 
 	ctx := context.Background()
+	date1 := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
+	date2 := time.Now().AddDate(0, 0, 14).Format("2006-01-02")
 
 	// Test Successful Creation
-	jk, err := service.Create(ctx, 1, 2, "2026-06-15", "Kontrol Rutin")
+	jk, err := service.Create(ctx, 1, 2, date1, "Kontrol Rutin")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -27,12 +30,12 @@ func TestJadwalService_CRUD(t *testing.T) {
 	}
 
 	// Test Successful Update
-	err = service.Update(ctx, jk.ID, "2026-06-20", "Tanggal diubah")
+	err = service.Update(ctx, jk.ID, date2, "Tanggal diubah")
 	if err != nil {
 		t.Fatalf("expected no error during update, got %v", err)
 	}
 	updatedJk := repo.Schedules[jk.ID]
-	if updatedJk.TanggalKontrol.Format("2006-01-02") != "2026-06-20" || *updatedJk.Catatan != "Tanggal diubah" {
+	if updatedJk.TanggalKontrol.Format("2006-01-02") != date2 || *updatedJk.Catatan != "Tanggal diubah" {
 		t.Errorf("schedule was not updated correctly: %+v", updatedJk)
 	}
 

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/repositories"
@@ -17,6 +18,9 @@ func NewInventoriService(repo repositories.InventoriRepo) *InventoriService {
 }
 
 func (s *InventoriService) StokMasuk(ctx context.Context, inventoriID, bidanID, jumlah int, keterangan, tanggalKadaluarsaStr, batchNumber string) error {
+	keterangan = strings.TrimSpace(keterangan)
+	tanggalKadaluarsaStr = strings.TrimSpace(tanggalKadaluarsaStr)
+	batchNumber = strings.TrimSpace(batchNumber)
 	var keteranganPtr *string
 	if keterangan != "" {
 		keteranganPtr = &keterangan
@@ -37,6 +41,7 @@ func (s *InventoriService) StokMasuk(ctx context.Context, inventoriID, bidanID, 
 }
 
 func (s *InventoriService) StokKeluar(ctx context.Context, inventoriID, bidanID, jumlah int, keterangan string) error {
+	keterangan = strings.TrimSpace(keterangan)
 	var keteranganPtr *string
 	if keterangan != "" {
 		keteranganPtr = &keterangan

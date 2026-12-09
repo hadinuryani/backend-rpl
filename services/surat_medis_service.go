@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"ic-plus-backend/dto"
@@ -30,10 +31,39 @@ func NewSuratMedisService(
 }
 
 func (s *SuratMedisService) Create(ctx context.Context, bidanID int, req dto.CreateSuratMedisRequest) (*models.SuratMedis, error) {
-	// Verify patient exists
-	pasien, err := s.pasienRepo.FindByID(ctx, req.PasienID)
+	req.NoRM = strings.TrimSpace(req.NoRM)
+	req.TanggalSurat = strings.TrimSpace(req.TanggalSurat)
+	req.Keperluan = strings.TrimSpace(req.Keperluan)
+	if req.Keperluan == "" {
+		return nil, fmt.Errorf("keperluan surat wajib diisi")
+	}
+
+	// Resolve patient by ID or NoRM
+	var pasien *models.Pasien
+	var err error
+	if req.PasienID > 0 {
+		pasien, err = s.pasienRepo.FindByID(ctx, req.PasienID)
+	} else if req.NoRM != "" {
+		list, _, findErr := s.pasienRepo.FindAll(ctx, req.NoRM, 10, 0)
+		err = findErr
+		for i := range list {
+			if list[i].NoRM != nil && strings.EqualFold(*list[i].NoRM, req.NoRM) {
+				pasien = &list[i]
+				break
+			}
+		}
+		if pasien == nil && len(list) == 1 {
+			pasien = &list[0]
+		}
+	}
 	if err != nil || pasien == nil {
 		return nil, fmt.Errorf("pasien tidak ditemukan")
+	}
+	req.PasienID = pasien.ID
+
+	jenis := strings.ToLower(strings.TrimSpace(req.JenisSurat))
+	if jenis == "sk_lahir" {
+		jenis = "skl"
 	}
 
 	tanggalSurat := req.TanggalSurat
@@ -47,7 +77,7 @@ func (s *SuratMedisService) Create(ctx context.Context, bidanID int, req dto.Cre
 	}
 
 	surat := &models.SuratMedis{
-		JenisSurat:   req.JenisSurat,
+		JenisSurat:   jenis,
 		PasienID:     req.PasienID,
 		BidanID:      bidanID,
 		RekamMedisID: req.RekamMedisID,

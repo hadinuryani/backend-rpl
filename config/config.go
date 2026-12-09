@@ -1,12 +1,15 @@
 package config
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"log"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
 )
 
@@ -52,15 +55,46 @@ func GetConfig() *Config {
 			origins[i] = strings.TrimSpace(origins[i])
 		}
 
-		dbUser := getEnv("DB_USER", "root")
-		dbPass := getEnv("DB_PASSWORD", "")
-		dbHost := getEnv("DB_HOST", "localhost")
-		dbPort := getEnv("DB_PORT", "3306")
-		dbName := getEnv("DB_NAME", "klinik_ic")
+		dbUser := strings.TrimSpace(getEnv("DB_USER", "root"))
+		dbPass := getEnv("DB_PASSWORD", getEnv("DB_PASS", ""))
+		dbHost := strings.TrimSpace(getEnv("DB_HOST", "localhost"))
+		dbPort := strings.TrimSpace(getEnv("DB_PORT", "3306"))
+		dbName := strings.TrimSpace(getEnv("DB_NAME", "klinik_ic"))
+		dbCAPath := strings.TrimSpace(getEnv("DB_CA_PATH", getEnv("DB_SSL_CA", "")))
+		useTLS := strings.EqualFold(strings.TrimSpace(getEnv("DB_TLS", "")), "true") ||
+			strings.Contains(strings.ToLower(dbHost), "tidbcloud.com") ||
+			dbPort == "4000" ||
+			(dbCAPath != "" && dbCAPath != "<CA_PATH>")
 
-		dbURL := os.Getenv("DATABASE_URL")
+		tlsSuffix := ""
+		if useTLS {
+			tlsCfg := &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				ServerName: dbHost,
+			}
+			if dbCAPath != "" && dbCAPath != "<CA_PATH>" {
+				pemBytes, pemErr := os.ReadFile(dbCAPath)
+				if pemErr != nil {
+					log.Printf("WARNING: gagal membaca DB_CA_PATH (%s): %v", dbCAPath, pemErr)
+				} else {
+					rootCertPool := x509.NewCertPool()
+					if ok := rootCertPool.AppendCertsFromPEM(pemBytes); ok {
+						tlsCfg.RootCAs = rootCertPool
+					} else {
+						log.Printf("WARNING: file CA (%s) tidak berisi sertifikat PEM yang valid", dbCAPath)
+					}
+				}
+			}
+			if err := mysql.RegisterTLSConfig("tidb", tlsCfg); err != nil {
+				log.Printf("WARNING: gagal mendaftarkan TLS config MySQL/TiDB: %v", err)
+			} else {
+				tlsSuffix = "&tls=tidb"
+			}
+		}
+
+		dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 		if dbURL == "" {
-			dbURL = dbUser + ":" + dbPass + "@tcp(" + dbHost + ":" + dbPort + ")/" + dbName + "?parseTime=true&loc=Local"
+			dbURL = dbUser + ":" + dbPass + "@tcp(" + dbHost + ":" + dbPort + ")/" + dbName + "?parseTime=true&loc=Local" + tlsSuffix
 		}
 
 		appEnv := getEnv("APP_ENV", "development")
@@ -73,9 +107,14 @@ func GetConfig() *Config {
 			log.Println("WARNING: Using default development JWT_SECRET. Do NOT use this in production.")
 		}
 
+		appPort := strings.TrimSpace(os.Getenv("PORT"))
+		if appPort == "" {
+			appPort = getEnv("APP_PORT", "8080")
+		}
+
 		config = &Config{
 			AppHost: getEnv("APP_HOST", "localhost"),
-			AppPort: getEnv("APP_PORT", "8080"),
+			AppPort: appPort,
 			AppEnv:  appEnv,
 
 			DatabaseURL: dbURL,

@@ -23,6 +23,8 @@ type BillingRepo interface {
 	GetTagihanByPasienID(ctx context.Context, pasienID int) ([]models.Tagihan, error)
 	GetAllTagihan(ctx context.Context, status string, search string, limit, offset int) ([]models.Tagihan, error)
 	UpdatePembayaranTx(ctx context.Context, tx *sql.Tx, id int, jumlahBayar, kembalian float64, metode, catatan string) error
+	SaveQRISInfo(ctx context.Context, id int, orderID, txID, qrisURL, qrisString string, expiredAt time.Time) error
+	GetTagihanByOrderID(ctx context.Context, orderID string) (*models.Tagihan, error)
 	MarkEmailSent(ctx context.Context, id int) error
 	GetRevenueStats(ctx context.Context) (*models.RevenueStats, error)
 }
@@ -221,8 +223,9 @@ func (r *billingRepository) GetTagihanByID(ctx context.Context, id int) (*models
 		SELECT 
 			t.id, t.no_invoice, t.no_kwitansi, t.antrian_id, t.pasien_id, t.rekam_medis_id, t.layanan_nama,
 			t.total_layanan, t.total_obat, t.total_tagihan, t.jumlah_bayar, t.kembalian,
-			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.waktu_bayar, COALESCE(t.email_terkirim, 0), t.catatan,
-			t.created_at, t.updated_at,
+			t.metode_pembayaran, t.status_pembayaran, t.dibayar_pada, t.waktu_bayar, COALESCE(t.email_terkirim, 0),
+			t.midtrans_order_id, t.midtrans_transaction_id, t.qris_url, t.qris_string, t.qris_expired_at,
+			t.catatan, t.created_at, t.updated_at,
 			p.nama_lengkap AS nama_pasien, COALESCE(p.no_rm, ''), COALESCE(u.email, ''), p.no_wa,
 			COALESCE(a.no_antrian, '-') AS no_antrian
 		FROM tagihan t
@@ -234,15 +237,16 @@ func (r *billingRepository) GetTagihanByID(ctx context.Context, id int) (*models
 	row := r.db.QueryRowContext(ctx, query, id)
 
 	var t models.Tagihan
-	var dibayarPada sql.NullTime
-	var noKwitansi, layananNama, waktuBayar, catatan sql.NullString
+	var dibayarPada, qrisExp sql.NullTime
+	var noKwitansi, layananNama, waktuBayar, orderID, txID, qrisURL, qrisStr, catatan sql.NullString
 	var antrianID, rmID sql.NullInt64
 
 	err := row.Scan(
 		&t.ID, &t.NoInvoice, &noKwitansi, &antrianID, &t.PasienID, &rmID, &layananNama,
 		&t.TotalLayanan, &t.TotalObat, &t.TotalTagihan, &t.JumlahBayar, &t.Kembalian,
-		&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &waktuBayar, &t.EmailTerkirim, &catatan,
-		&t.CreatedAt, &t.UpdatedAt,
+		&t.MetodePembayaran, &t.StatusPembayaran, &dibayarPada, &waktuBayar, &t.EmailTerkirim,
+		&orderID, &txID, &qrisURL, &qrisStr, &qrisExp,
+		&catatan, &t.CreatedAt, &t.UpdatedAt,
 		&t.NamaPasien, &t.NoRM, &t.Email, &t.NoWA, &t.NoAntrian,
 	)
 	if err != nil {
@@ -258,10 +262,40 @@ func (r *billingRepository) GetTagihanByID(ctx context.Context, id int) (*models
 	if rmID.Valid { rid := int(rmID.Int64); t.RekamMedisID = &rid }
 	if dibayarPada.Valid { t.DibayarPada = &dibayarPada.Time }
 	if waktuBayar.Valid { t.WaktuBayar = &waktuBayar.String }
+	if orderID.Valid { t.MidtransOrderID = &orderID.String }
+	if txID.Valid { t.MidtransTransactionID = &txID.String }
+	if qrisURL.Valid { t.QRISUrl = &qrisURL.String }
+	if qrisStr.Valid { t.QRISString = &qrisStr.String }
+	if qrisExp.Valid { t.QRISExpiredAt = &qrisExp.Time }
 	if catatan.Valid { t.Catatan = &catatan.String }
 
 	t.Items = r.fetchTagihanItems(ctx, t.ID)
 	return &t, nil
+}
+
+func (r *billingRepository) GetTagihanByOrderID(ctx context.Context, orderID string) (*models.Tagihan, error) {
+	var id int
+	err := r.db.QueryRowContext(ctx, `SELECT id FROM tagihan WHERE midtrans_order_id = ? LIMIT 1`, strings.TrimSpace(orderID)).Scan(&id)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("query tagihan by order_id: %w", err)
+	}
+	return r.GetTagihanByID(ctx, id)
+}
+
+func (r *billingRepository) SaveQRISInfo(ctx context.Context, id int, orderID, txID, qrisURL, qrisString string, expiredAt time.Time) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE tagihan
+		SET midtrans_order_id = ?,
+		    midtrans_transaction_id = NULLIF(?, ''),
+		    qris_url = NULLIF(?, ''),
+		    qris_string = NULLIF(?, ''),
+		    qris_expired_at = ?
+		WHERE id = ?
+	`, orderID, txID, qrisURL, qrisString, expiredAt, id)
+	return err
 }
 
 func (r *billingRepository) GetTagihanByPasienID(ctx context.Context, pasienID int) ([]models.Tagihan, error) {

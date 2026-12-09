@@ -743,6 +743,36 @@ func (m *MockBillingRepo) MarkEmailSent(ctx context.Context, id int) error {
 	return errors.New("tagihan tidak ditemukan")
 }
 
+func (m *MockBillingRepo) SaveQRISInfo(ctx context.Context, id int, orderID, txID, qrisURL, qrisString string, expiredAt time.Time) error {
+	if m.ErrorToReturn != nil {
+		return m.ErrorToReturn
+	}
+	t, ok := m.TagihanMap[id]
+	if !ok {
+		return errors.New("tagihan tidak ditemukan")
+	}
+	t.MidtransOrderID = &orderID
+	t.MidtransTransactionID = &txID
+	t.QRISUrl = &qrisURL
+	t.QRISString = &qrisString
+	t.QRISExpiredAt = &expiredAt
+	return nil
+}
+
+func (m *MockBillingRepo) GetTagihanByOrderID(ctx context.Context, orderID string) (*models.Tagihan, error) {
+	if m.ErrorToReturn != nil {
+		return nil, m.ErrorToReturn
+	}
+	for id, t := range m.TagihanMap {
+		if t.MidtransOrderID != nil && *t.MidtransOrderID == orderID {
+			cp := *t
+			cp.Items = m.TagihanItems[id]
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
 // MockInventoriRepo implements repositories.InventoriRepo
 type MockInventoriRepo struct {
 	ObatMap       map[int]*models.Obat

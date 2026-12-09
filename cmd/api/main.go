@@ -81,7 +81,17 @@ func main() {
 	pengaturanHandler := handlers.NewPengaturanHandler(pengaturanRepo)
 	invHandler := handlers.NewInventoriHandler(invService, invRepo, bidanRepo, pengeluaranRepo, db)
 	dashHandler := handlers.NewDashboardHandler(antrianRepo, invRepo, pasienRepo, klinikRepo, jadwalRepo, billingRepo)
-	billingHandler := handlers.NewBillingHandler(billingService, pasienRepo, pengeluaranRepo, emailService)
+	dokuService := services.NewDokuService(cfg.DokuClientID, cfg.DokuSecretKey, cfg.DokuIsProduction)
+	if dokuService.IsConfigured() {
+		mode := "Sandbox"
+		if cfg.DokuIsProduction {
+			mode = "Production"
+		}
+		log.Printf("Payment Gateway: DOKU QRIS (%s)", mode)
+	} else {
+		log.Println("Payment Gateway: DOKU QRIS Stub (demo mode — set DOKU_CLIENT_ID & DOKU_SECRET_KEY in .env to enable)")
+	}
+	billingHandler := handlers.NewBillingHandler(billingService, pasienRepo, pengeluaranRepo, emailService, dokuService)
 	suratHandler := handlers.NewSuratMedisHandler(suratService, pasienRepo, bidanRepo)
 
 	// 7. Setup Gin router

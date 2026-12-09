@@ -18,12 +18,15 @@ type Config struct {
 	DatabaseURL    string
 	JWTSecret      string
 	JWTExpireHours int
-	SMTPHost       string
-	SMTPPort       string
-	SMTPUser       string
-	SMTPPass       string
-	SMTPFrom       string
-	AllowedOrigins []string
+	SMTPHost           string
+	SMTPPort           string
+	SMTPUser           string
+	SMTPPass           string
+	SMTPFrom           string
+	DokuClientID       string
+	DokuSecretKey      string
+	DokuIsProduction   bool
+	AllowedOrigins     []string
 }
 
 var (
@@ -85,6 +88,10 @@ func GetConfig() *Config {
 			SMTPUser: getEnv("SMTP_USER", ""),
 			SMTPPass: getEnv("SMTP_PASS", ""),
 			SMTPFrom: getEnv("SMTP_FROM", "Klinik Indah Care Plus <noreply@indahcare.id>"),
+
+			DokuClientID:     strings.TrimSpace(getEnv("DOKU_CLIENT_ID", "")),
+			DokuSecretKey:    strings.TrimSpace(getEnv("DOKU_SECRET_KEY", "")),
+			DokuIsProduction: strings.EqualFold(strings.TrimSpace(getEnv("DOKU_IS_PRODUCTION", "false")), "true"),
 
 			AllowedOrigins: origins,
 		}

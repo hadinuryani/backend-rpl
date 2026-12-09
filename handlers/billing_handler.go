@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -19,14 +21,20 @@ type BillingHandler struct {
 	pasienRepo      repositories.PasienRepo
 	pengeluaranRepo repositories.PengeluaranRepo
 	emailSender     services.EmailSender
+	dokuService     *services.DokuService
 }
 
-func NewBillingHandler(billingService *services.BillingService, pasienRepo repositories.PasienRepo, pengeluaranRepo repositories.PengeluaranRepo, emailSender services.EmailSender) *BillingHandler {
+func NewBillingHandler(billingService *services.BillingService, pasienRepo repositories.PasienRepo, pengeluaranRepo repositories.PengeluaranRepo, emailSender services.EmailSender, dokuService ...*services.DokuService) *BillingHandler {
+	var ds *services.DokuService
+	if len(dokuService) > 0 {
+		ds = dokuService[0]
+	}
 	return &BillingHandler{
 		billingService:  billingService,
 		pasienRepo:      pasienRepo,
 		pengeluaranRepo: pengeluaranRepo,
 		emailSender:     emailSender,
+		dokuService:     ds,
 	}
 }
 
@@ -154,6 +162,245 @@ func (h *BillingHandler) BayarTagihan(c *gin.Context) {
 	}
 	updated, _ := h.billingService.GetTagihanByID(c.Request.Context(), id)
 	utils.SuccessResponse(c, "Pembayaran berhasil diproses!", updated)
+}
+
+// CreateQRISPayment creates or returns an active DOKU Checkout QRIS payment for an unpaid bill.
+func (h *BillingHandler) CreateQRISPayment(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		utils.BadRequest(c, "ID tagihan tidak valid")
+		return
+	}
+	if h.dokuService == nil {
+		utils.InternalError(c, "DOKU service belum diinisialisasi")
+		return
+	}
+
+	ctx := c.Request.Context()
+	tagihan, err := h.billingService.GetTagihanByID(ctx, id)
+	if err != nil {
+		utils.InternalError(c, "Gagal memuat tagihan: "+err.Error())
+		return
+	}
+	if tagihan == nil {
+		utils.NotFound(c, "Tagihan tidak ditemukan")
+		return
+	}
+	if tagihan.StatusPembayaran == "lunas" {
+		utils.BadRequest(c, "Tagihan ini sudah lunas")
+		return
+	}
+
+	isLiveConfigured := h.dokuService.IsConfigured()
+	if tagihan.QRISUrl != nil && *tagihan.QRISUrl != "" && tagihan.QRISExpiredAt != nil && tagihan.QRISExpiredAt.After(time.Now().Add(30*time.Second)) {
+		isExistingStub := tagihan.MidtransTransactionID != nil && strings.HasPrefix(*tagihan.MidtransTransactionID, "STUB-TX-")
+		if !(isLiveConfigured && isExistingStub) {
+			txID := ""
+			if tagihan.MidtransTransactionID != nil { txID = *tagihan.MidtransTransactionID }
+			orderID := ""
+			if tagihan.MidtransOrderID != nil { orderID = *tagihan.MidtransOrderID }
+			qrStr := ""
+			if tagihan.QRISString != nil { qrStr = *tagihan.QRISString }
+			paymentURL := ""
+			if strings.HasPrefix(qrStr, "http") {
+				paymentURL = qrStr
+			}
+			utils.SuccessResponse(c, "QRIS DOKU siap dipindai", gin.H{
+				"tagihan_id":     tagihan.ID,
+				"order_id":       orderID,
+				"transaction_id": txID,
+				"payment_url":    paymentURL,
+				"qris_url":       *tagihan.QRISUrl,
+				"qris_string":    qrStr,
+				"total_tagihan":  tagihan.TotalTagihan,
+				"expired_at":     tagihan.QRISExpiredAt,
+				"is_stub":        isExistingStub,
+			})
+			return
+		}
+	}
+
+	qrisRes, err := h.dokuService.CreateQRIS(ctx, tagihan)
+	if err != nil {
+		utils.BadRequest(c, err.Error())
+		return
+	}
+
+	if err := h.billingService.SaveQRISInfo(ctx, tagihan.ID, qrisRes.OrderID, qrisRes.TransactionID, qrisRes.QRISUrl, qrisRes.QRISString, qrisRes.ExpiredAt); err != nil {
+		utils.InternalError(c, "Gagal menyimpan transaksi QRIS: "+err.Error())
+		return
+	}
+
+	utils.SuccessResponse(c, "QRIS DOKU berhasil dibuat", gin.H{
+		"tagihan_id":     tagihan.ID,
+		"order_id":       qrisRes.OrderID,
+		"transaction_id": qrisRes.TransactionID,
+		"payment_url":    qrisRes.PaymentURL,
+		"qris_url":       qrisRes.QRISUrl,
+		"qris_string":    qrisRes.QRISString,
+		"total_tagihan":  qrisRes.TotalTagihan,
+		"expired_at":     qrisRes.ExpiredAt,
+		"is_stub":        qrisRes.IsStub,
+	})
+}
+
+// CheckQRISStatus polls local DB and DOKU Orders API for QRIS settlement status.
+func (h *BillingHandler) CheckQRISStatus(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		utils.BadRequest(c, "ID tagihan tidak valid")
+		return
+	}
+
+	ctx := c.Request.Context()
+	tagihan, err := h.billingService.GetTagihanByID(ctx, id)
+	if err != nil {
+		utils.InternalError(c, "Gagal memuat tagihan: "+err.Error())
+		return
+	}
+	if tagihan == nil {
+		utils.NotFound(c, "Tagihan tidak ditemukan")
+		return
+	}
+
+	if tagihan.StatusPembayaran == "lunas" {
+		utils.SuccessResponse(c, "Pembayaran QRIS telah lunas", gin.H{
+			"paid":              true,
+			"status_pembayaran": "lunas",
+			"tagihan":           tagihan,
+		})
+		return
+	}
+
+	if h.dokuService != nil && h.dokuService.IsConfigured() && tagihan.MidtransOrderID != nil && *tagihan.MidtransOrderID != "" {
+		st, err := h.dokuService.CheckTransactionStatus(ctx, *tagihan.MidtransOrderID)
+		if err == nil && st != nil {
+			if st.IsPaid {
+				_ = h.billingService.BayarTagihan(ctx, tagihan.ID, dto.BayarTagihanRequest{
+					MetodePembayaran: "qris",
+					JumlahBayar:      tagihan.TotalTagihan,
+					Catatan:          "Pembayaran QRIS DOKU (" + *tagihan.MidtransOrderID + ")",
+				})
+				updated, _ := h.billingService.GetTagihanByID(ctx, tagihan.ID)
+				utils.SuccessResponse(c, "Pembayaran QRIS DOKU berhasil diterima!", gin.H{
+					"paid":              true,
+					"status_pembayaran": "lunas",
+					"doku_status":       st.TransactionStatus,
+					"tagihan":           updated,
+				})
+				return
+			}
+			if st.IsExpiredOrCancel {
+				utils.SuccessResponse(c, "QRIS kedaluwarsa atau dibatalkan", gin.H{
+					"paid":              false,
+					"expired":           true,
+					"status_pembayaran": tagihan.StatusPembayaran,
+					"doku_status":       st.TransactionStatus,
+					"tagihan":           tagihan,
+				})
+				return
+			}
+		}
+	}
+
+	utils.SuccessResponse(c, "Menunggu pembayaran QRIS", gin.H{
+		"paid":              false,
+		"expired":           false,
+		"status_pembayaran": tagihan.StatusPembayaran,
+		"tagihan":           tagihan,
+	})
+}
+
+// SimulateQRISPayment settles a stub QRIS payment during development testing.
+func (h *BillingHandler) SimulateQRISPayment(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		utils.BadRequest(c, "ID tagihan tidak valid")
+		return
+	}
+	if h.dokuService != nil && h.dokuService.IsConfigured() {
+		utils.BadRequest(c, "Simulasi hanya tersedia saat mode stub tanpa DOKU_CLIENT_ID / DOKU_SECRET_KEY")
+		return
+	}
+
+	ctx := c.Request.Context()
+	tagihan, err := h.billingService.GetTagihanByID(ctx, id)
+	if err != nil || tagihan == nil {
+		utils.NotFound(c, "Tagihan tidak ditemukan")
+		return
+	}
+
+	if tagihan.StatusPembayaran != "lunas" {
+		if err := h.billingService.BayarTagihan(ctx, id, dto.BayarTagihanRequest{
+			MetodePembayaran: "qris",
+			JumlahBayar:      tagihan.TotalTagihan,
+			Catatan:          "Simulasi Pembayaran QRIS (Mode Demo)",
+		}); err != nil {
+			utils.BadRequest(c, err.Error())
+			return
+		}
+	}
+
+	updated, _ := h.billingService.GetTagihanByID(ctx, id)
+	utils.SuccessResponse(c, "Simulasi pembayaran QRIS berhasil!", gin.H{
+		"paid":              true,
+		"status_pembayaran": "lunas",
+		"tagihan":           updated,
+	})
+}
+
+// DokuNotification handles DOKU Jokul HTTP payment webhook callbacks.
+func (h *BillingHandler) DokuNotification(c *gin.Context) {
+	rawBody, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		utils.BadRequest(c, "Gagal membaca body notifikasi DOKU")
+		return
+	}
+
+	var payload struct {
+		Order struct {
+			InvoiceNumber string `json:"invoice_number"`
+		} `json:"order"`
+		Transaction struct {
+			Status string `json:"status"`
+		} `json:"transaction"`
+	}
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		utils.BadRequest(c, "Payload JSON notifikasi DOKU tidak valid")
+		return
+	}
+
+	if h.dokuService != nil {
+		clientID := c.GetHeader("Client-Id")
+		reqID := c.GetHeader("Request-Id")
+		reqTimestamp := c.GetHeader("Request-Timestamp")
+		sig := c.GetHeader("Signature")
+		if !h.dokuService.VerifyNotificationSignature(clientID, reqID, reqTimestamp, c.Request.URL.Path, sig, rawBody) {
+			utils.ErrorResponse(c, 403, "Signature DOKU tidak valid")
+			return
+		}
+	}
+
+	ctx := c.Request.Context()
+	tagihan, err := h.billingService.GetTagihanByOrderID(ctx, payload.Order.InvoiceNumber)
+	if err != nil {
+		utils.InternalError(c, "Gagal mencari tagihan")
+		return
+	}
+	if tagihan == nil {
+		utils.SuccessResponse(c, "Order tidak ditemukan (diabaikan)", nil)
+		return
+	}
+
+	if strings.EqualFold(strings.TrimSpace(payload.Transaction.Status), "SUCCESS") && tagihan.StatusPembayaran != "lunas" {
+		_ = h.billingService.BayarTagihan(ctx, tagihan.ID, dto.BayarTagihanRequest{
+			MetodePembayaran: "qris",
+			JumlahBayar:      tagihan.TotalTagihan,
+			Catatan:          "Webhook QRIS DOKU (" + payload.Order.InvoiceNumber + ")",
+		})
+	}
+
+	utils.SuccessResponse(c, "Notifikasi DOKU diproses", nil)
 }
 
 func (h *BillingHandler) MarkEmailSent(c *gin.Context) {

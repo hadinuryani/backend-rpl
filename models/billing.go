@@ -33,8 +33,13 @@ type Tagihan struct {
 	StatusPembayaran string     `json:"status_pembayaran"`
 	DibayarPada      *time.Time `json:"dibayar_pada,omitempty"`
 	WaktuBayar       *string    `json:"waktu_bayar,omitempty"`
-	EmailTerkirim    bool       `json:"email_terkirim"`
-	Catatan          *string    `json:"catatan,omitempty"`
+	EmailTerkirim         bool       `json:"email_terkirim"`
+	MidtransOrderID       *string    `json:"midtrans_order_id,omitempty"`
+	MidtransTransactionID *string    `json:"midtrans_transaction_id,omitempty"`
+	QRISUrl               *string    `json:"qris_url,omitempty"`
+	QRISString            *string    `json:"qris_string,omitempty"`
+	QRISExpiredAt         *time.Time `json:"qris_expired_at,omitempty"`
+	Catatan               *string    `json:"catatan,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 

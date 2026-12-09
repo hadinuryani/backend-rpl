@@ -41,6 +41,7 @@ func RegisterRoutes(r *gin.Engine,
 	api.GET("/public/jadwal-praktik", jpH.GetJadwalPraktik)
 	api.GET("/layanan/tarif", billingH.GetTarifLayanan)
 	api.GET("/public/antrian/display", antrianH.GetDisplayAntrian)
+	api.POST("/public/doku/notification", billingH.DokuNotification)
 
 	// === PASIEN routes ===
 	pasien := api.Group("/pasien")
@@ -134,6 +135,9 @@ func RegisterRoutes(r *gin.Engine,
 	bidan.GET("/tagihan", billingH.GetAllTagihan)
 	bidan.GET("/tagihan/:id", billingH.GetTagihanByID)
 	bidan.POST("/tagihan/:id/bayar", billingH.BayarTagihan)
+	bidan.POST("/tagihan/:id/qris", billingH.CreateQRISPayment)
+	bidan.GET("/tagihan/:id/qris/status", billingH.CheckQRISStatus)
+	bidan.POST("/tagihan/:id/qris/simulate", billingH.SimulateQRISPayment)
 	bidan.POST("/tagihan/:id/kirim-email", billingH.MarkEmailSent)
 
 	bidan.GET("/pengeluaran", billingH.GetPengeluaran)

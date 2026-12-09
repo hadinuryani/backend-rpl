@@ -249,6 +249,14 @@ func (s *BillingService) GetTagihanByID(ctx context.Context, id int) (*models.Ta
 	return s.billingRepo.GetTagihanByID(ctx, id)
 }
 
+func (s *BillingService) GetTagihanByOrderID(ctx context.Context, orderID string) (*models.Tagihan, error) {
+	return s.billingRepo.GetTagihanByOrderID(ctx, orderID)
+}
+
+func (s *BillingService) SaveQRISInfo(ctx context.Context, id int, orderID, txID, qrisURL, qrisString string, expiredAt time.Time) error {
+	return s.billingRepo.SaveQRISInfo(ctx, id, orderID, txID, qrisURL, qrisString, expiredAt)
+}
+
 func (s *BillingService) GetTagihanByPasienID(ctx context.Context, pasienID int) ([]models.Tagihan, error) {
 	return s.billingRepo.GetTagihanByPasienID(ctx, pasienID)
 }

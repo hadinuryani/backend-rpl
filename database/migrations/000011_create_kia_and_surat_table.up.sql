@@ -1,21 +1,21 @@
 -- Alter rekam_medis with specific midwife clinical fields (ANC, KB, Imunisasi)
 ALTER TABLE rekam_medis
-  ADD COLUMN kategori_kunjungan VARCHAR(50) DEFAULT 'umum' AFTER antrian_id,
-  ADD COLUMN hpht DATE NULL AFTER keluhan_utama,
-  ADD COLUMN hpl DATE NULL AFTER hpht,
-  ADD COLUMN usia_kehamilan VARCHAR(50) NULL AFTER hpl,
-  ADD COLUMN gpa VARCHAR(30) NULL AFTER usia_kehamilan,
-  ADD COLUMN djj INT NULL AFTER kondisi_janin,
-  ADD COLUMN lila DECIMAL(5,2) NULL AFTER djj,
-  ADD COLUMN posisi_janin VARCHAR(50) NULL AFTER lila,
-  ADD COLUMN metode_kb VARCHAR(50) NULL AFTER posisi_janin,
-  ADD COLUMN tanggal_kembali_kb DATE NULL AFTER metode_kb,
-  ADD COLUMN nama_anak VARCHAR(150) NULL AFTER tanggal_kembali_kb,
-  ADD COLUMN tanggal_lahir_anak DATE NULL AFTER nama_anak,
-  ADD COLUMN jenis_vaksin VARCHAR(100) NULL AFTER tanggal_lahir_anak,
-  ADD COLUMN tinggi_badan DECIMAL(5,2) NULL AFTER berat_badan,
-  ADD COLUMN lingkar_kepala DECIMAL(5,2) NULL AFTER tinggi_badan,
-  ADD COLUMN suhu_tubuh DECIMAL(4,1) NULL AFTER lingkar_kepala;
+  ADD COLUMN kategori_kunjungan VARCHAR(50) DEFAULT 'umum',
+  ADD COLUMN hpht DATE NULL,
+  ADD COLUMN hpl DATE NULL,
+  ADD COLUMN usia_kehamilan VARCHAR(50) NULL,
+  ADD COLUMN gpa VARCHAR(30) NULL,
+  ADD COLUMN djj INT NULL,
+  ADD COLUMN lila DECIMAL(5,2) NULL,
+  ADD COLUMN posisi_janin VARCHAR(50) NULL,
+  ADD COLUMN metode_kb VARCHAR(50) NULL,
+  ADD COLUMN tanggal_kembali_kb DATE NULL,
+  ADD COLUMN nama_anak VARCHAR(150) NULL,
+  ADD COLUMN tanggal_lahir_anak DATE NULL,
+  ADD COLUMN jenis_vaksin VARCHAR(100) NULL,
+  ADD COLUMN tinggi_badan DECIMAL(5,2) NULL,
+  ADD COLUMN lingkar_kepala DECIMAL(5,2) NULL,
+  ADD COLUMN suhu_tubuh DECIMAL(4,1) NULL;
 
 CREATE INDEX idx_rekam_medis_kategori ON rekam_medis(kategori_kunjungan);
 
